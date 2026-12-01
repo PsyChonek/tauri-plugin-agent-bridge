@@ -1,6 +1,7 @@
 use std::{
     net::{Ipv4Addr, TcpListener},
     sync::Arc,
+    time::Duration,
 };
 
 use axum::{
@@ -29,6 +30,8 @@ use tauri::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use crate::{bridge::AgentBridge, tool::Access};
+
+const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// Binds synchronously so a busy port is reported right away.
 pub(crate) fn bind(port: u16) -> std::io::Result<TcpListener> {
@@ -68,11 +71,12 @@ fn router<R: Runtime>(bridge: AgentBridge<R>, cancel: CancellationToken) -> Rout
     let config = StreamableHttpServerConfig::default()
         .with_cancellation_token(cancel)
         .enforce_origin_validation();
-    let service = StreamableHttpService::new(
-        move || Ok(handler.clone()),
-        Arc::new(LocalSessionManager::default()),
-        config,
-    );
+    // rmcp's 5 minute default would drop the session whenever the user takes a
+    // short break. Only local clients connect, so a workday is a safe limit.
+    let mut sessions = LocalSessionManager::default();
+    sessions.session_config.keep_alive = Some(SESSION_IDLE_TIMEOUT);
+    let service =
+        StreamableHttpService::new(move || Ok(handler.clone()), Arc::new(sessions), config);
     Router::new()
         .nest_service("/mcp", service)
         .layer(middleware::from_fn_with_state(bridge, guard::<R>))
