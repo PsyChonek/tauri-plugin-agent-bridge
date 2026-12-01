@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-register-tool"
+description = "Enables the register_tool command without any pre-configured scope."
+commands.allow = ["register_tool"]
+
+[[permission]]
+identifier = "deny-register-tool"
+description = "Denies the register_tool command without any pre-configured scope."
+commands.deny = ["register_tool"]

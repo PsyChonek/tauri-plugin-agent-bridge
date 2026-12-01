@@ -1,0 +1,37 @@
+[package]
+name = "tauri-plugin-agent-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Expose curated, domain-level tools of a running Tauri 2 app to AI agents over MCP."
+license = "MIT"
+readme = "README.md"
+keywords = ["tauri", "tauri-plugin", "mcp", "ai", "agent"]
+categories = ["gui", "development-tools"]
+links = "tauri-plugin-agent-bridge"
+exclude = ["/guest-js/node_modules", "/target", "/.github"]
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+futures = "0.3"
+getrandom = "0.3"
+log = "0.4"
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tauri = { version = "2.10", default-features = false }
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "time", "net", "rt", "macros"] }
+tokio-util = "0.7"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+rfd = { version = "0.16", default-features = false, features = ["common-controls-v6", "xdg-portal", "tokio"] }
+
+[build-dependencies]
+tauri-plugin = { version = "2.5", features = ["build"] }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tauri = { version = "2.10", default-features = false, features = ["test"] }
+tempfile = "3"

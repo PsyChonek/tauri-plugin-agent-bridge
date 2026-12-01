@@ -1,0 +1,295 @@
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    sync::Arc,
+};
+
+use axum::{
+    body::Body,
+    extract::{Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    Router,
+};
+use rmcp::{
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+        Tool as McpTool, ToolAnnotations,
+    },
+    service::{NotificationContext, RequestContext},
+    transport::streamable_http_server::{
+        session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    },
+    ErrorData, RoleServer, ServerHandler,
+};
+use serde_json::Value;
+use subtle::ConstantTimeEq;
+use tauri::Runtime;
+use tokio_util::sync::CancellationToken;
+
+use crate::{bridge::AgentBridge, tool::Access};
+
+/// Binds synchronously so a busy port is reported right away.
+pub(crate) fn bind(port: u16) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+pub(crate) fn spawn<R: Runtime>(
+    bridge: AgentBridge<R>,
+    listener: TcpListener,
+    cancel: CancellationToken,
+) -> tauri::async_runtime::JoinHandle<()> {
+    tauri::async_runtime::spawn(async move {
+        let listener = match tokio::net::TcpListener::from_std(listener) {
+            Ok(listener) => listener,
+            Err(error) => {
+                bridge.server_failed(error.to_string());
+                return;
+            }
+        };
+        let app = router(bridge.clone(), cancel.child_token());
+        let served = axum::serve(listener, app)
+            .with_graceful_shutdown(cancel.cancelled_owned())
+            .await;
+        if let Err(error) = served {
+            bridge.server_failed(error.to_string());
+        }
+    })
+}
+
+fn router<R: Runtime>(bridge: AgentBridge<R>, cancel: CancellationToken) -> Router {
+    let handler = McpHandler {
+        bridge: bridge.clone(),
+    };
+    // The guard below is the real gate; the rmcp checks are a second line.
+    let config = StreamableHttpServerConfig::default()
+        .with_cancellation_token(cancel)
+        .enforce_origin_validation();
+    let service = StreamableHttpService::new(
+        move || Ok(handler.clone()),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    Router::new()
+        .nest_service("/mcp", service)
+        .layer(middleware::from_fn_with_state(bridge, guard::<R>))
+}
+
+/// Rejects anything that is not a local, non-browser request with the right token.
+async fn guard<R: Runtime>(
+    State(bridge): State<AgentBridge<R>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if let Err(response) = check_request(request.headers(), bridge.token().as_deref()) {
+        return response;
+    }
+    next.run(request).await
+}
+
+fn check_request(headers: &HeaderMap, token: Option<&str>) -> Result<(), Response> {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    if !host.is_some_and(is_loopback_host) {
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "Forbidden: the Host header must name a loopback address.",
+        ));
+    }
+    if headers.contains_key(header::ORIGIN) {
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "Forbidden: browser requests (with an Origin header) are not accepted.",
+        ));
+    }
+    let presented = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(bearer_token);
+    let authorized = match (presented, token) {
+        (Some(presented), Some(token)) => bool::from(presented.as_bytes().ct_eq(token.as_bytes())),
+        _ => false,
+    };
+    if !authorized {
+        let mut response = reject(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized: send 'Authorization: Bearer <token>' with the token shown in the app's agent settings.",
+        );
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        return Err(response);
+    }
+    Ok(())
+}
+
+fn reject(status: StatusCode, message: &'static str) -> Response {
+    (status, Body::from(message)).into_response()
+}
+
+fn bearer_token(value: &str) -> Option<&str> {
+    let (scheme, token) = value.trim().split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim())
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((name, _)) => name,
+            None => return false,
+        }
+    } else {
+        host.split(':').next().unwrap_or_default()
+    };
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1"
+}
+
+/// One instance per MCP session; all of them share the bridge.
+struct McpHandler<R: Runtime> {
+    bridge: AgentBridge<R>,
+}
+
+impl<R: Runtime> Clone for McpHandler<R> {
+    fn clone(&self) -> Self {
+        Self {
+            bridge: self.bridge.clone(),
+        }
+    }
+}
+
+impl<R: Runtime> ServerHandler for McpHandler<R> {
+    fn get_info(&self) -> ServerConfig {
+        let config = self.bridge.config();
+        let instructions = config.instructions.clone().unwrap_or_else(|| {
+            format!(
+                "Tools of the {} desktop app, running on this computer. Results are compact JSON. \
+                 Responses over {} bytes are truncated, so prefer filters and paging (limit, cursor) \
+                 and ask for details only when needed. Write tools ask the user to confirm in the app.",
+                config.display_name, config.max_response_bytes
+            )
+        });
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+        .with_server_info(Implementation::new(&config.name, &config.version))
+        .with_instructions(instructions)
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tools = self
+            .bridge
+            .tools()
+            .iter()
+            .map(|tool| {
+                let read_only = tool.access == Access::Read;
+                McpTool::new(
+                    tool.name.clone(),
+                    tool.description.clone(),
+                    tool.input_schema.clone(),
+                )
+                .with_annotations(
+                    ToolAnnotations::new()
+                        .read_only(read_only)
+                        .destructive(!read_only),
+                )
+            })
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let arguments = request.arguments.map(Value::Object).unwrap_or(Value::Null);
+        let result = self.bridge.call_tool(&request.name, arguments).await;
+        let content = vec![ContentBlock::text(result.text)];
+        let result = if result.is_error {
+            CallToolResult::error(content)
+        } else {
+            CallToolResult::success(content)
+        };
+        Ok(result.into())
+    }
+
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
+        self.bridge.add_peer(context.peer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(header::HeaderName, &str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(name.clone(), HeaderValue::from_str(value).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn loopback_hosts_are_recognized() {
+        for host in ["127.0.0.1", "127.0.0.1:47821", "localhost:1", "LOCALHOST", "[::1]:80", "[::1]"] {
+            assert!(is_loopback_host(host), "{host}");
+        }
+        for host in ["example.com", "127.0.0.2", "localhost.evil", "[::2]:80", "[::1"] {
+            assert!(!is_loopback_host(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn bearer_scheme_is_case_insensitive() {
+        assert_eq!(bearer_token("Bearer abc"), Some("abc"));
+        assert_eq!(bearer_token("bearer  abc "), Some("abc"));
+        assert_eq!(bearer_token("Basic abc"), None);
+        assert_eq!(bearer_token("abc"), None);
+    }
+
+    #[test]
+    fn requests_need_host_no_origin_and_the_token() {
+        let ok = headers(&[
+            (header::HOST, "127.0.0.1:1"),
+            (header::AUTHORIZATION, "Bearer secret"),
+        ]);
+        assert!(check_request(&ok, Some("secret")).is_ok());
+        assert_eq!(
+            check_request(&ok, Some("other")).unwrap_err().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            check_request(&ok, None).unwrap_err().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let no_host = headers(&[(header::AUTHORIZATION, "Bearer secret")]);
+        assert_eq!(
+            check_request(&no_host, Some("secret")).unwrap_err().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let foreign_host = headers(&[
+            (header::HOST, "attacker.example:1"),
+            (header::AUTHORIZATION, "Bearer secret"),
+        ]);
+        assert_eq!(
+            check_request(&foreign_host, Some("secret")).unwrap_err().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+}
