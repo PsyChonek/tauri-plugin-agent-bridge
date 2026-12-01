@@ -14,8 +14,8 @@ use axum::{
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-        Tool as McpTool, ToolAnnotations,
+        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
+        ToolAnnotations,
     },
     service::{NotificationContext, RequestContext},
     transport::streamable_http_server::{
@@ -84,27 +84,54 @@ async fn guard<R: Runtime>(
     request: Request,
     next: Next,
 ) -> Response {
-    if let Err(response) = check_request(request.headers(), bridge.token().as_deref()) {
-        return response;
+    match check_request(request.headers(), bridge.token().as_deref()) {
+        Ok(()) => next.run(request).await,
+        Err(rejection) => rejection.into_response(),
     }
-    next.run(request).await
 }
 
-fn check_request(headers: &HeaderMap, token: Option<&str>) -> Result<(), Response> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rejection {
+    ForeignHost,
+    BrowserOrigin,
+    Unauthorized,
+}
+
+impl IntoResponse for Rejection {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::ForeignHost => (
+                StatusCode::FORBIDDEN,
+                "Forbidden: the Host header must name a loopback address.",
+            ),
+            Self::BrowserOrigin => (
+                StatusCode::FORBIDDEN,
+                "Forbidden: browser requests (with an Origin header) are not accepted.",
+            ),
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "Unauthorized: send 'Authorization: Bearer <token>' with the token shown in the app's agent settings.",
+            ),
+        };
+        let mut response = (status, Body::from(message)).into_response();
+        if self == Self::Unauthorized {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        response
+    }
+}
+
+fn check_request(headers: &HeaderMap, token: Option<&str>) -> Result<(), Rejection> {
     let host = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
     if !host.is_some_and(is_loopback_host) {
-        return Err(reject(
-            StatusCode::FORBIDDEN,
-            "Forbidden: the Host header must name a loopback address.",
-        ));
+        return Err(Rejection::ForeignHost);
     }
     if headers.contains_key(header::ORIGIN) {
-        return Err(reject(
-            StatusCode::FORBIDDEN,
-            "Forbidden: browser requests (with an Origin header) are not accepted.",
-        ));
+        return Err(Rejection::BrowserOrigin);
     }
     let presented = headers
         .get(header::AUTHORIZATION)
@@ -114,28 +141,16 @@ fn check_request(headers: &HeaderMap, token: Option<&str>) -> Result<(), Respons
         (Some(presented), Some(token)) => bool::from(presented.as_bytes().ct_eq(token.as_bytes())),
         _ => false,
     };
-    if !authorized {
-        let mut response = reject(
-            StatusCode::UNAUTHORIZED,
-            "Unauthorized: send 'Authorization: Bearer <token>' with the token shown in the app's agent settings.",
-        );
-        response
-            .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-        return Err(response);
+    if authorized {
+        Ok(())
+    } else {
+        Err(Rejection::Unauthorized)
     }
-    Ok(())
-}
-
-fn reject(status: StatusCode, message: &'static str) -> Response {
-    (status, Body::from(message)).into_response()
 }
 
 fn bearer_token(value: &str) -> Option<&str> {
     let (scheme, token) = value.trim().split_once(' ')?;
-    scheme
-        .eq_ignore_ascii_case("bearer")
-        .then(|| token.trim())
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -245,10 +260,23 @@ mod tests {
 
     #[test]
     fn loopback_hosts_are_recognized() {
-        for host in ["127.0.0.1", "127.0.0.1:47821", "localhost:1", "LOCALHOST", "[::1]:80", "[::1]"] {
+        for host in [
+            "127.0.0.1",
+            "127.0.0.1:47821",
+            "localhost:1",
+            "LOCALHOST",
+            "[::1]:80",
+            "[::1]",
+        ] {
             assert!(is_loopback_host(host), "{host}");
         }
-        for host in ["example.com", "127.0.0.2", "localhost.evil", "[::2]:80", "[::1"] {
+        for host in [
+            "example.com",
+            "127.0.0.2",
+            "localhost.evil",
+            "[::2]:80",
+            "[::1",
+        ] {
             assert!(!is_loopback_host(host), "{host}");
         }
     }
@@ -267,20 +295,17 @@ mod tests {
             (header::HOST, "127.0.0.1:1"),
             (header::AUTHORIZATION, "Bearer secret"),
         ]);
-        assert!(check_request(&ok, Some("secret")).is_ok());
+        assert_eq!(check_request(&ok, Some("secret")), Ok(()));
         assert_eq!(
-            check_request(&ok, Some("other")).unwrap_err().status(),
-            StatusCode::UNAUTHORIZED
+            check_request(&ok, Some("other")),
+            Err(Rejection::Unauthorized)
         );
-        assert_eq!(
-            check_request(&ok, None).unwrap_err().status(),
-            StatusCode::UNAUTHORIZED
-        );
+        assert_eq!(check_request(&ok, None), Err(Rejection::Unauthorized));
 
         let no_host = headers(&[(header::AUTHORIZATION, "Bearer secret")]);
         assert_eq!(
-            check_request(&no_host, Some("secret")).unwrap_err().status(),
-            StatusCode::FORBIDDEN
+            check_request(&no_host, Some("secret")),
+            Err(Rejection::ForeignHost)
         );
 
         let foreign_host = headers(&[
@@ -288,7 +313,28 @@ mod tests {
             (header::AUTHORIZATION, "Bearer secret"),
         ]);
         assert_eq!(
-            check_request(&foreign_host, Some("secret")).unwrap_err().status(),
+            check_request(&foreign_host, Some("secret")),
+            Err(Rejection::ForeignHost)
+        );
+
+        let browser = headers(&[
+            (header::HOST, "localhost:1"),
+            (header::ORIGIN, "http://localhost:1"),
+            (header::AUTHORIZATION, "Bearer secret"),
+        ]);
+        assert_eq!(
+            check_request(&browser, Some("secret")),
+            Err(Rejection::BrowserOrigin)
+        );
+    }
+
+    #[test]
+    fn unauthorized_responses_ask_for_a_bearer_token() {
+        let response = Rejection::Unauthorized.into_response();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+        assert_eq!(
+            Rejection::BrowserOrigin.into_response().status(),
             StatusCode::FORBIDDEN
         );
     }

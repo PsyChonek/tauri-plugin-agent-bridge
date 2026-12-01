@@ -190,7 +190,10 @@ impl RunningServer {
     async fn shutdown(self) {
         self.cancel.cancel();
         let mut task = self.task;
-        if tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut task).await.is_err() {
+        if tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut task)
+            .await
+            .is_err()
+        {
             task.abort();
         }
     }
@@ -533,7 +536,9 @@ impl<R: Runtime> AgentBridge<R> {
         let stale = {
             let mut state = self.inner.server.lock().unwrap();
             match &state.running {
-                Some(running) if settings.enabled && running.port == port && state.error.is_none() => {
+                Some(running)
+                    if settings.enabled && running.port == port && state.error.is_none() =>
+                {
                     return;
                 }
                 _ => state.running.take(),
@@ -865,7 +870,10 @@ impl<R: Runtime> AgentBridge<R> {
     }
 
     fn next_id(&self) -> String {
-        self.inner.next_id.fetch_add(1, Ordering::Relaxed).to_string()
+        self.inner
+            .next_id
+            .fetch_add(1, Ordering::Relaxed)
+            .to_string()
     }
 }
 

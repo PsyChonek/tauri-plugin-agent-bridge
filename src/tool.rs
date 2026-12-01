@@ -123,7 +123,11 @@ pub struct Tool<R: Runtime> {
 
 impl<R: Runtime> Tool<R> {
     /// A tool that only reads. The input schema is derived from `A` with `schemars`.
-    pub fn read<A, F, Fut>(name: impl Into<String>, description: impl Into<String>, handler: F) -> Self
+    pub fn read<A, F, Fut>(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        handler: F,
+    ) -> Self
     where
         A: DeserializeOwned + JsonSchema + Send + 'static,
         F: Fn(ToolContext<R>, A) -> Fut + Send + Sync + 'static,
@@ -133,7 +137,11 @@ impl<R: Runtime> Tool<R> {
     }
 
     /// A tool that changes state. The user confirms each call unless they allowed the tool.
-    pub fn write<A, F, Fut>(name: impl Into<String>, description: impl Into<String>, handler: F) -> Self
+    pub fn write<A, F, Fut>(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        handler: F,
+    ) -> Self
     where
         A: DeserializeOwned + JsonSchema + Send + 'static,
         F: Fn(ToolContext<R>, A) -> Fut + Send + Sync + 'static,
@@ -157,12 +165,13 @@ impl<R: Runtime> Tool<R> {
         F: Fn(ToolContext<R>, A) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ToolResult> + Send + 'static,
     {
-        let handler: Handler<R> = Arc::new(move |ctx, value| {
-            match serde_json::from_value::<A>(value) {
+        let handler: Handler<R> =
+            Arc::new(move |ctx, value| match serde_json::from_value::<A>(value) {
                 Ok(args) => Box::pin(handler(ctx, args)),
-                Err(error) => Box::pin(std::future::ready(Err(ToolError::invalid_arguments(error)))),
-            }
-        });
+                Err(error) => {
+                    Box::pin(std::future::ready(Err(ToolError::invalid_arguments(error))))
+                }
+            });
         Self {
             name: name.into(),
             description: description.into(),
@@ -189,7 +198,9 @@ impl<R: Runtime> Tool<R> {
         F: Fn(A) -> String + Send + Sync + 'static,
     {
         self.summary = Some(Arc::new(move |value| {
-            serde_json::from_value::<A>(value.clone()).ok().map(&summary)
+            serde_json::from_value::<A>(value.clone())
+                .ok()
+                .map(&summary)
         }));
         self
     }
@@ -274,7 +285,10 @@ mod tests {
 
     #[test]
     fn raw_value_schema_becomes_an_object_schema() {
-        assert_eq!(Value::Object(schema_for::<Value>()), json!({"type": "object"}));
+        assert_eq!(
+            Value::Object(schema_for::<Value>()),
+            json!({"type": "object"})
+        );
         assert_eq!(
             Value::Object(normalize_schema(json!({"properties": {}}))),
             json!({"type": "object", "properties": {}})

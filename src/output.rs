@@ -189,7 +189,11 @@ mod tests {
             cursor: Some("abc".into()),
             limit: None,
         };
-        assert!(bad.offset().unwrap_err().message().contains("Invalid cursor"));
+        assert!(bad
+            .offset()
+            .unwrap_err()
+            .message()
+            .contains("Invalid cursor"));
     }
 
     #[test]

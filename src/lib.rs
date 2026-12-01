@@ -34,6 +34,8 @@ mod output;
 mod server;
 mod settings;
 mod tool;
+#[cfg(test)]
+mod webview_tests;
 
 pub use activity::{ActivityEntry, Outcome};
 pub use bridge::{AgentBridge, CallResult, Status, ToolInfo, ToolSource, ACTIVITY_EVENT};

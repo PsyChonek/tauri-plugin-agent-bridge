@@ -73,7 +73,12 @@ pub(crate) async fn native_dialog<R: Runtime>(app: &AppHandle<R>, request: Confi
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub(crate) async fn native_dialog<R: Runtime>(_app: &AppHandle<R>, _request: ConfirmRequest) -> bool {
-    log::warn!("agent bridge has no native confirmation dialog on this platform; register a confirm UI");
+pub(crate) async fn native_dialog<R: Runtime>(
+    _app: &AppHandle<R>,
+    _request: ConfirmRequest,
+) -> bool {
+    log::warn!(
+        "agent bridge has no native confirmation dialog on this platform; register a confirm UI"
+    );
     false
 }
