@@ -451,6 +451,16 @@ The summary comes from `confirm_summary` (Rust) or `confirmSummary` (TS). Name
 what matters there, especially the target environment. Without one, the dialog
 shows the arguments as JSON.
 
+A summary that fails refuses the call: the user is not asked and the agent gets
+the error message. This is also how a write tool rejects bad arguments before a
+dialog appears. In Rust, `confirm_summary_with` receives the `AppHandle` and
+returns a `Result`, so it can look up what the call will really touch and
+return `Err(ToolError::new(...))`. In TypeScript, throw from `confirmSummary`.
+Arguments that do not deserialize into the summary's type are refused the same
+way. Show every value the handler will send, not only the headline ones, and
+build the summary and the request from the same parsed data so they cannot
+drift apart.
+
 If the user declines, the agent gets "The user declined to run ...". If nobody
 answers within 120 seconds (`Builder::confirm_timeout`), the call is declined.
 A native dialog that is still open after the timeout no longer has any effect.
@@ -502,6 +512,9 @@ On Windows, a test binary that links the plugin needs the Common Controls v6
 manifest, otherwise it exits with `STATUS_ENTRYPOINT_NOT_FOUND`. A normal Tauri
 app binary already has it. See `build.rs` in this repository for how the
 plugin embeds it into its own tests.
+`cargo:rustc-link-arg-tests` only reaches integration test targets (`tests/`).
+If your unit tests inside the lib start the plugin, the lib test binary needs
+the manifest too.
 
 ## API reference
 
@@ -527,6 +540,7 @@ Tool::write(name, description, handler) -> Tool<R>
 Tool::new(name, description, Access, handler) -> Tool<R>
     .input_schema(serde_json::Value) -> Tool<R>
     .confirm_summary(Fn(A) -> String) -> Tool<R>
+    .confirm_summary_with(Fn(&AppHandle<R>, A) -> Result<String, ToolError>) -> Tool<R>
 // A: serde::de::DeserializeOwned + schemars::JsonSchema (or serde_json::Value)
 
 ToolContext<R>: app() -> &AppHandle<R>, tool_name() -> &str, max_response_bytes() -> usize

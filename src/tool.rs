@@ -102,7 +102,8 @@ pub struct NoArgs {}
 
 pub(crate) type Handler<R> =
     Arc<dyn Fn(ToolContext<R>, Value) -> BoxFuture<'static, ToolResult> + Send + Sync>;
-pub(crate) type SummaryFn = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
+pub(crate) type SummaryFn<R> =
+    Arc<dyn Fn(&AppHandle<R>, &Value) -> Result<String, ToolError> + Send + Sync>;
 
 /// A tool implemented in Rust.
 ///
@@ -118,7 +119,7 @@ pub struct Tool<R: Runtime> {
     pub(crate) access: Access,
     pub(crate) input_schema: Map<String, Value>,
     pub(crate) handler: Handler<R>,
-    pub(crate) summary: Option<SummaryFn>,
+    pub(crate) summary: Option<SummaryFn<R>>,
 }
 
 impl<R: Runtime> Tool<R> {
@@ -191,16 +192,29 @@ impl<R: Runtime> Tool<R> {
     /// Text shown in the confirmation dialog for a write tool, built from the arguments.
     ///
     /// Use it to name what matters, for example the target environment. If the
-    /// arguments do not deserialize into `A`, the dialog shows the raw arguments.
-    pub fn confirm_summary<A, F>(mut self, summary: F) -> Self
+    /// arguments do not deserialize into `A`, the call is refused without asking.
+    pub fn confirm_summary<A, F>(self, summary: F) -> Self
     where
         A: DeserializeOwned,
         F: Fn(A) -> String + Send + Sync + 'static,
     {
-        self.summary = Some(Arc::new(move |value| {
-            serde_json::from_value::<A>(value.clone())
-                .ok()
-                .map(&summary)
+        self.confirm_summary_with(move |_, args| Ok(summary(args)))
+    }
+
+    /// Like [`Tool::confirm_summary`], with access to the app and the option to refuse.
+    ///
+    /// Use the `AppHandle` to describe what will really happen (resolved names,
+    /// current values). Return an error to reject the call before the user is
+    /// asked: the message goes back to the agent as a tool error.
+    pub fn confirm_summary_with<A, F>(mut self, summary: F) -> Self
+    where
+        A: DeserializeOwned,
+        F: Fn(&AppHandle<R>, A) -> Result<String, ToolError> + Send + Sync + 'static,
+    {
+        self.summary = Some(Arc::new(move |app, value| {
+            let args =
+                serde_json::from_value::<A>(value.clone()).map_err(ToolError::invalid_arguments)?;
+            summary(app, args)
         }));
         self
     }

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{test::MockRuntime, App};
 use tauri_plugin_agent_bridge::{
-    json, text, AgentBridgeExt, Builder, NoArgs, Outcome, Page, PageArgs, Tool,
+    json, text, AgentBridgeExt, Builder, NoArgs, Outcome, Page, PageArgs, Tool, ToolError,
 };
 
 const TOKEN: &str = "test-token-0123456789";
@@ -404,6 +404,73 @@ fn declined_write_tools_do_not_run() {
     assert_eq!(asked[0].summary, "Start nightly on staging");
     let activity = test.app.agent_bridge().activity();
     assert_eq!(activity[0].outcome, Outcome::Denied);
+}
+
+#[test]
+fn a_summary_that_fails_refuses_the_call_without_asking() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let test = start(true, |builder| {
+        let asked = asked.clone();
+        let runs = runs.clone();
+        let tool = Tool::write(
+            "trigger_job",
+            "Start a job now.",
+            move |_ctx, args: TriggerArgs| {
+                let runs = runs.clone();
+                async move {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    text(format!("started {}", args.job))
+                }
+            },
+        )
+        .confirm_summary_with(|app, args: TriggerArgs| {
+            if args.environment == "unknown" {
+                return Err(ToolError::new("no environment named 'unknown'"));
+            }
+            Ok(format!(
+                "{}: start {} on {}",
+                app.package_info().name,
+                args.job,
+                args.environment
+            ))
+        });
+        builder.tool(tool).confirm_with(move |_request| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            async { true }
+        })
+    });
+    run(async {
+        let (session, _) = test.initialize().await;
+        let (text, is_error) = test
+            .call(
+                &session,
+                "trigger_job",
+                json!({"job": "nightly", "environment": "unknown"}),
+            )
+            .await;
+        assert!(is_error);
+        assert!(text.contains("no environment named 'unknown'"), "{text}");
+        assert!(text.contains("user was not asked"), "{text}");
+
+        let (text, is_error) = test
+            .call(&session, "trigger_job", json!({"job": "nightly"}))
+            .await;
+        assert!(is_error);
+        assert!(text.contains("user was not asked"), "{text}");
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+
+        let (text, is_error) = test
+            .call(
+                &session,
+                "trigger_job",
+                json!({"job": "nightly", "environment": "staging"}),
+            )
+            .await;
+        assert!(!is_error, "{text}");
+    });
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
 #[test]

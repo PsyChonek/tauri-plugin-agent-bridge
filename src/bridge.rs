@@ -151,7 +151,7 @@ pub(crate) struct WebviewTool {
 pub(crate) enum Source<R: Runtime> {
     Rust {
         handler: Handler<R>,
-        summary: Option<SummaryFn>,
+        summary: Option<SummaryFn<R>>,
     },
     Webview(WebviewTool),
 }
@@ -707,7 +707,7 @@ impl<R: Runtime> AgentBridge<R> {
             id: self.next_id(),
             app_name: self.inner.config.display_name.clone(),
             tool: tool.name.clone(),
-            summary: self.summary(tool, arguments).await,
+            summary: self.summary(tool, arguments).await?,
             arguments: arguments.clone(),
         };
         let id = request.id.clone();
@@ -739,12 +739,25 @@ impl<R: Runtime> AgentBridge<R> {
         confirm::native_dialog(&self.inner.app, request).await
     }
 
-    async fn summary(&self, tool: &RegisteredTool<R>, arguments: &Value) -> String {
-        let custom = match &tool.source {
+    /// The dialog text. A tool that supplies its own summary and fails to build
+    /// it is refused: asking with a generic preview would hide what the call does.
+    async fn summary(
+        &self,
+        tool: &RegisteredTool<R>,
+        arguments: &Value,
+    ) -> std::result::Result<String, String> {
+        let refused = |reason: String| {
+            format!(
+                "'{}' was not run and the user was not asked: {reason}",
+                tool.name
+            )
+        };
+        match &tool.source {
             Source::Rust {
                 summary: Some(summary),
                 ..
-            } => summary(arguments),
+            } => summary(&self.inner.app, arguments)
+                .map_err(|error| refused(error.message().to_string())),
             Source::Webview(webview) if webview.has_summary => self
                 .webview_request(
                     &tool.name,
@@ -754,11 +767,10 @@ impl<R: Runtime> AgentBridge<R> {
                     SUMMARY_TIMEOUT,
                 )
                 .await
-                .ok()
-                .map(value_to_text),
-            _ => None,
-        };
-        custom.unwrap_or_else(|| default_summary(arguments))
+                .map(value_to_text)
+                .map_err(refused),
+            _ => Ok(default_summary(arguments)),
+        }
     }
 
     // ---- Webview round trips --------------------------------------------

@@ -359,3 +359,46 @@ fn write_tools_use_the_webview_summary_and_confirm_ui() {
 
     assert!(bridge.respond_confirm("settings", "999", true).is_err());
 }
+
+#[test]
+fn a_failing_webview_summary_refuses_the_call_without_asking() {
+    let (app, _dir) = start();
+    let bridge = app.agent_bridge().clone();
+    let kinds = Arc::new(Mutex::new(Vec::new()));
+    let channel = {
+        let kinds = kinds.clone();
+        webview_channel(&bridge, "main", move |message| {
+            kinds
+                .lock()
+                .unwrap()
+                .push(message["kind"].as_str().unwrap().to_string());
+            Some(match message["kind"].as_str() {
+                Some("summary") => Err("job 7 does not exist".to_string()),
+                _ => Ok(json!({"deleted": true})),
+            })
+        })
+    };
+    let mut delete = definition("delete_job", Access::Write);
+    delete.has_confirm_summary = true;
+    bridge
+        .register_webview_tool(owner("main"), delete, channel)
+        .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    bridge.set_confirm_ui(
+        owner("settings"),
+        confirm_channel(&bridge, "settings", true, requests.clone()),
+    );
+    let result = run(bridge.call_tool("delete_job", json!({"id": "7"})));
+    assert!(result.is_error);
+    assert!(
+        result.text.contains("job 7 does not exist"),
+        "{}",
+        result.text
+    );
+    assert!(
+        requests.lock().unwrap().is_empty(),
+        "the user must not be asked"
+    );
+    assert_eq!(*kinds.lock().unwrap(), vec!["summary"]);
+}
