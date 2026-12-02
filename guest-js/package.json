@@ -1,6 +1,7 @@
 {
   "name": "tauri-plugin-agent-bridge-api",
   "version": "0.1.0",
+  "private": true,
   "description": "Guest bindings for tauri-plugin-agent-bridge: expose TypeScript tools to AI agents over MCP, confirm writes in your UI and show live agent activity.",
   "license": "MIT",
   "author": "Daniel Vazac",

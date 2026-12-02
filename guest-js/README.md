@@ -4,7 +4,7 @@ TypeScript bindings for [tauri-plugin-agent-bridge](https://github.com/PsyChonek
 that lets AI agents such as Claude Code use your app over MCP.
 
 ```sh
-npm install tauri-plugin-agent-bridge-api
+npm install https://github.com/PsyChonek/tauri-plugin-agent-bridge/releases/download/v0.1.0/tauri-plugin-agent-bridge-api-0.1.0.tgz
 ```
 
 ```ts
@@ -31,9 +31,9 @@ The package also covers the settings screen (`getStatus`, `setEnabled`,
 `setPort`, `regenerateToken`, `setAutoApprove`), confirmations in your own UI
 (`onConfirmRequest`) and paging helpers (`paginate`, `pageArgsProperties`).
 
-The Rust side of the plugin is the
-[`tauri-plugin-agent-bridge`](https://crates.io/crates/tauri-plugin-agent-bridge)
-crate. See the [integration guide](https://github.com/PsyChonek/tauri-plugin-agent-bridge/blob/main/docs/guide.md) for the full
+The Rust side of the plugin is the `tauri-plugin-agent-bridge` crate in the
+same [repository](https://github.com/PsyChonek/tauri-plugin-agent-bridge), used as a git dependency. Both are distributed from
+GitHub releases, not from crates.io or npm. See the [integration guide](https://github.com/PsyChonek/tauri-plugin-agent-bridge/blob/main/docs/guide.md) for the full
 documentation.
 
 MIT licensed.

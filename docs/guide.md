@@ -55,8 +55,11 @@ package.
 
 ### 1. Rust dependency
 
+The plugin is distributed from GitHub, not from crates.io or npm. Pin a
+release tag; see [releases](https://github.com/PsyChonek/tauri-plugin-agent-bridge/releases) for the latest one.
+
 ```sh
-cargo add tauri-plugin-agent-bridge
+cargo add tauri-plugin-agent-bridge --git https://github.com/PsyChonek/tauri-plugin-agent-bridge --tag v0.1.0
 # Needed to derive input schemas and parse arguments for Rust tools:
 cargo add schemars@1 serde_json
 cargo add serde --features derive
@@ -110,8 +113,10 @@ which `core:default` already allows.
 
 ### 4. Guest package (TypeScript)
 
+Each release has the packed guest package attached. Install it by URL:
+
 ```sh
-npm install tauri-plugin-agent-bridge-api
+npm install https://github.com/PsyChonek/tauri-plugin-agent-bridge/releases/download/v0.1.0/tauri-plugin-agent-bridge-api-0.1.0.tgz
 ```
 
 The package has no runtime dependencies besides `@tauri-apps/api` (a peer

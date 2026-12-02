@@ -4,9 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/PsyChonek/tauri-plugin-agent-bridge/actions/workflows/ci.yml"><img src="https://github.com/PsyChonek/tauri-plugin-agent-bridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://crates.io/crates/tauri-plugin-agent-bridge"><img src="https://img.shields.io/crates/v/tauri-plugin-agent-bridge?logo=rust&color=orange" alt="crates.io"></a>
-  <a href="https://www.npmjs.com/package/tauri-plugin-agent-bridge-api"><img src="https://img.shields.io/npm/v/tauri-plugin-agent-bridge-api?logo=npm&color=cb3837" alt="npm"></a>
-  <a href="https://docs.rs/tauri-plugin-agent-bridge"><img src="https://img.shields.io/docsrs/tauri-plugin-agent-bridge?logo=docs.rs" alt="docs.rs"></a>
+  <a href="https://github.com/PsyChonek/tauri-plugin-agent-bridge/releases/latest"><img src="https://img.shields.io/github/v/release/PsyChonek/tauri-plugin-agent-bridge?logo=github&color=8b5cf6" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Tauri-2-24c8db?logo=tauri" alt="Tauri 2">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-8b5cf6" alt="MCP Streamable HTTP">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
@@ -52,10 +50,13 @@ before anything changes, and shows what the agent is doing while it does it.
 
 **1. Install**
 
+The plugin is distributed from GitHub: the Rust crate as a git dependency, the
+TypeScript package as a release asset.
+
 ```sh
-cargo add tauri-plugin-agent-bridge
+cargo add tauri-plugin-agent-bridge --git https://github.com/PsyChonek/tauri-plugin-agent-bridge --tag v0.1.0
 cargo add schemars@1 serde_json && cargo add serde --features derive
-npm install tauri-plugin-agent-bridge-api
+npm install https://github.com/PsyChonek/tauri-plugin-agent-bridge/releases/download/v0.1.0/tauri-plugin-agent-bridge-api-0.1.0.tgz
 ```
 
 and add `"agent-bridge:default"` to your capability's `permissions`.

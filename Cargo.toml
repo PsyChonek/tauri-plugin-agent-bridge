@@ -7,8 +7,9 @@ license = "MIT"
 readme = "README.md"
 repository = "https://github.com/PsyChonek/tauri-plugin-agent-bridge"
 homepage = "https://github.com/PsyChonek/tauri-plugin-agent-bridge"
-documentation = "https://docs.rs/tauri-plugin-agent-bridge"
 authors = ["Daniel Vazac"]
+# Distributed from GitHub only (git dependency and release assets).
+publish = false
 keywords = ["tauri", "tauri-plugin", "mcp", "ai", "agent"]
 categories = ["gui", "development-tools"]
 links = "tauri-plugin-agent-bridge"
