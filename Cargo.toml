@@ -2,13 +2,17 @@
 name = "tauri-plugin-agent-bridge"
 version = "0.1.0"
 edition = "2021"
-description = "Expose curated, domain-level tools of a running Tauri 2 app to AI agents over MCP."
+description = "Let AI agents such as Claude Code use your Tauri 2 app over MCP: curated tools, user-confirmed writes, live activity."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/PsyChonek/tauri-plugin-agent-bridge"
+homepage = "https://github.com/PsyChonek/tauri-plugin-agent-bridge"
+documentation = "https://docs.rs/tauri-plugin-agent-bridge"
+authors = ["Daniel Vazac"]
 keywords = ["tauri", "tauri-plugin", "mcp", "ai", "agent"]
 categories = ["gui", "development-tools"]
 links = "tauri-plugin-agent-bridge"
-exclude = ["/guest-js/node_modules", "/target", "/.github"]
+exclude = ["/guest-js", "/target", "/.github", "/docs/assets"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

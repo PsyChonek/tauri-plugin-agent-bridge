@@ -1,4 +1,4 @@
-//! Keeps the README example compiling and working. Only the runtime differs:
+//! Keeps the Rust tools example in docs/guide.md compiling and working. Only the runtime differs:
 //! a real app uses `tauri::Builder::default()`, this uses the mock runtime.
 
 use std::sync::Mutex;

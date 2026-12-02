@@ -1,9 +1,27 @@
 {
   "name": "tauri-plugin-agent-bridge-api",
   "version": "0.1.0",
-  "description": "Guest bindings for tauri-plugin-agent-bridge: register TypeScript tools for AI agents and build a settings screen.",
+  "description": "Guest bindings for tauri-plugin-agent-bridge: expose TypeScript tools to AI agents over MCP, confirm writes in your UI and show live agent activity.",
   "license": "MIT",
   "author": "Daniel Vazac",
+  "homepage": "https://github.com/PsyChonek/tauri-plugin-agent-bridge#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PsyChonek/tauri-plugin-agent-bridge.git",
+    "directory": "guest-js"
+  },
+  "bugs": {
+    "url": "https://github.com/PsyChonek/tauri-plugin-agent-bridge/issues"
+  },
+  "keywords": [
+    "tauri",
+    "tauri-plugin",
+    "mcp",
+    "ai",
+    "agent",
+    "claude",
+    "model-context-protocol"
+  ],
   "type": "module",
   "main": "./dist-js/index.js",
   "types": "./dist-js/index.d.ts",

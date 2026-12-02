@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="240" viewBox="0 0 960 240" role="img" aria-labelledby="title desc">
+  <title id="title">tauri-plugin-agent-bridge</title>
+  <desc id="desc">A Tauri app window connected by a bridge to an AI agent.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e1b4b"/>
+      <stop offset="0.55" stop-color="#312e81"/>
+      <stop offset="1" stop-color="#4c1d95"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a78bfa" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="960" height="240" rx="18" fill="url(#bg)"/>
+  <g opacity="0.08" stroke="#fff">
+    <path d="M0 60H960M0 120H960M0 180H960M120 0V240M240 0V240M360 0V240M480 0V240M600 0V240M720 0V240M840 0V240"/>
+  </g>
+
+  <!-- App window -->
+  <g transform="translate(56 62)">
+    <rect width="132" height="104" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>
+    <rect width="132" height="22" rx="12" fill="#1e293b"/>
+    <rect y="11" width="132" height="11" fill="#1e293b"/>
+    <circle cx="14" cy="11" r="4" fill="#f87171"/>
+    <circle cx="28" cy="11" r="4" fill="#fbbf24"/>
+    <circle cx="42" cy="11" r="4" fill="#34d399"/>
+    <rect x="14" y="36" width="70" height="8" rx="4" fill="#334155"/>
+    <rect x="14" y="52" width="104" height="8" rx="4" fill="#334155"/>
+    <rect x="14" y="68" width="88" height="8" rx="4" fill="#334155"/>
+    <rect x="14" y="84" width="46" height="8" rx="4" fill="#22d3ee" opacity="0.8"/>
+  </g>
+
+  <!-- Bridge -->
+  <path d="M196 126 Q 262 60 328 126" fill="none" stroke="url(#beam)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M196 126 H328" stroke="url(#beam)" stroke-width="4" stroke-linecap="round"/>
+  <g stroke="url(#beam)" stroke-width="2" opacity="0.8">
+    <path d="M218 126V104M240 126V91M262 126V87M284 126V91M306 126V104"/>
+  </g>
+
+  <!-- Agent -->
+  <circle cx="380" cy="114" r="58" fill="url(#glow)"/>
+  <g transform="translate(340 74)">
+    <rect x="0" y="8" width="80" height="72" rx="16" fill="#0f172a" stroke="#a78bfa" stroke-width="2"/>
+    <path d="M40 8V-4" stroke="#a78bfa" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="40" cy="-7" r="5" fill="#a78bfa"/>
+    <circle cx="26" cy="38" r="7" fill="#22d3ee"/>
+    <circle cx="54" cy="38" r="7" fill="#22d3ee"/>
+    <rect x="24" y="56" width="32" height="6" rx="3" fill="#a78bfa"/>
+  </g>
+
+  <!-- Text -->
+  <text x="468" y="104" fill="#ffffff" font-family="ui-sans-serif, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" font-weight="700">tauri-plugin-agent-bridge</text>
+  <text x="468" y="140" fill="#c4b5fd" font-family="ui-sans-serif, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19">Let AI agents use your Tauri app, safely.</text>
+  <text x="468" y="172" fill="#94a3b8" font-family="ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace" font-size="14">MCP server inside your app  /  your tools only  /  user confirms writes</text>
+</svg>
