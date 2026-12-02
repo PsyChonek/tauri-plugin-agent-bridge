@@ -4,6 +4,8 @@
  * - `registerTool` exposes a TypeScript function to AI agents as an MCP tool.
  * - `getStatus`, `setEnabled`, `setPort`, `regenerateToken`, `setAutoApprove`,
  *   `getActivity` and `onActivity` back a settings screen.
+ * - `watchActivity` (or `getRunningCalls` and `onRunningCalls`) backs an
+ *   indicator that shows what an agent is doing right now.
  * - `onConfirmRequest` replaces the native confirmation dialog with your own UI.
  *
  * The public types are self-contained on purpose: the declaration files do not
