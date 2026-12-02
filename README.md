@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="tauri-plugin-agent-bridge: let AI agents use your Tauri app, safely" width="100%">
+  <img src="docs/assets/banner.png" alt="tauri-plugin-agent-bridge: let AI agents use your desktop app, safely" width="100%">
 </p>
 
 <p align="center">

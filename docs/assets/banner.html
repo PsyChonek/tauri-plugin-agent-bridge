@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- Source of banner.png. Render at 1280x400 with device scale 2 and screenshot #banner. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: transparent; font-family: 'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, sans-serif; }
+  #banner {
+    position: relative; width: 1280px; height: 400px; overflow: hidden; border-radius: 20px;
+    background:
+      radial-gradient(600px 300px at 85% 20%, rgba(139, 92, 246, 0.35), transparent 70%),
+      radial-gradient(500px 260px at 70% 100%, rgba(34, 211, 238, 0.18), transparent 70%),
+      radial-gradient(400px 300px at 0% 0%, rgba(99, 102, 241, 0.18), transparent 70%),
+      #0b0c15;
+    color: #e5e7eb;
+    display: flex; align-items: center; padding: 0 64px; gap: 48px;
+  }
+  #banner::after {
+    content: ''; position: absolute; inset: 0; border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.08); pointer-events: none;
+  }
+  .left { flex: 1 1 0; min-width: 0; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600;
+    letter-spacing: 0.08em; text-transform: uppercase; color: #a78bfa;
+  }
+  .eyebrow .dot { width: 8px; height: 8px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 12px #22d3ee; }
+  h1 {
+    margin-top: 12px; padding-bottom: 6px; font-size: 52px; line-height: 1.12; font-weight: 700; letter-spacing: -0.02em;
+    background: linear-gradient(90deg, #ffffff 0%, #ddd6fe 60%, #a5f3fc 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .tagline { margin-top: 14px; font-size: 22px; color: #c7cbe0; }
+  .pills { margin-top: 26px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .pill {
+    font-size: 14px; font-weight: 500; color: #d4d4f5; padding: 7px 13px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.10);
+  }
+  .pill b { color: #22d3ee; font-weight: 600; margin-right: 6px; }
+
+  .right { position: relative; width: 540px; height: 330px; flex: none; }
+  .card {
+    position: absolute; border-radius: 14px; background: rgba(17, 19, 34, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.10); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .bar { display: flex; gap: 6px; padding: 11px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); align-items: center; }
+  .bar i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+  .bar span { margin-left: 8px; font-size: 12px; color: #8b8fa8; }
+  .mono { font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace; }
+
+  .terminal { left: 0; top: 0; width: 330px; }
+  .terminal .body { padding: 14px 16px 16px; font-size: 13px; line-height: 1.7; color: #c9cde3; }
+  .prompt { color: #a78bfa; }
+  .call { color: #22d3ee; }
+  .muted { color: #6b7091; }
+
+  .app { right: 0; top: 138px; width: 360px; }
+  .app .body { padding: 14px 16px 18px; }
+  .row { height: 9px; border-radius: 5px; background: rgba(255, 255, 255, 0.08); margin-bottom: 9px; }
+  .activity {
+    margin-top: 14px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 999px;
+    background: rgba(139, 92, 246, 0.14); border: 1px solid rgba(167, 139, 250, 0.45);
+  }
+  .pulse { position: relative; width: 10px; height: 10px; flex: none; }
+  .pulse::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; background: rgba(167, 139, 250, 0.35); }
+  .pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #a78bfa; }
+  .activity .text { min-width: 0; }
+  .activity .title { font-size: 13px; font-weight: 600; color: #ede9fe; }
+  .activity .sub { font-size: 12px; color: #b4b0d8; margin-top: 1px; }
+  .progress { margin-top: 6px; height: 4px; width: 190px; border-radius: 2px; background: rgba(167, 139, 250, 0.2); overflow: hidden; }
+  .progress span { display: block; height: 100%; width: 42%; background: linear-gradient(90deg, #22d3ee, #a78bfa); }
+
+</style>
+</head>
+<body>
+  <div id="banner">
+    <div class="left">
+      <div class="eyebrow"><span class="dot"></span>Tauri 2 plugin &middot; MCP</div>
+      <h1>tauri-plugin-<br>agent-bridge</h1>
+      <p class="tagline">Let AI agents use your desktop app, safely.</p>
+      <div class="pills">
+        <span class="pill"><b>&#10003;</b>Your tools only</span>
+        <span class="pill"><b>&#10003;</b>Writes confirmed</span>
+        <span class="pill"><b>&#10003;</b>Live activity</span>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="card terminal">
+        <div class="bar"><i style="background:#f87171"></i><i style="background:#fbbf24"></i><i style="background:#34d399"></i><span>claude</span></div>
+        <div class="body mono">
+          <div><span class="prompt">&gt;</span> any errors in the last hour?</div>
+          <div class="call">&#9679; loglooker.search_logs</div>
+          <div class="muted">&nbsp;&nbsp;query: "ERROR", since_minutes: 60</div>
+        </div>
+      </div>
+
+      <div class="card app">
+        <div class="bar"><i style="background:#f87171"></i><i style="background:#fbbf24"></i><i style="background:#34d399"></i><span>Your Tauri app</span></div>
+        <div class="body">
+          <div class="row" style="width: 70%"></div>
+          <div class="row" style="width: 92%"></div>
+          <div class="row" style="width: 55%"></div>
+          <div class="activity">
+            <span class="pulse"></span>
+            <div class="text">
+              <div class="title">AI agent is using search_logs</div>
+              <div class="sub">claude-code &middot; Scanned 5 of 12 files</div>
+              <div class="progress"><span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
