@@ -38,6 +38,8 @@ pub const ACTIVITY_EVENT: &str = "agent-bridge://activity";
 pub const RUNNING_EVENT: &str = "agent-bridge://running";
 
 const PROGRESS_MESSAGE_CHARS: usize = 200;
+/// Reports closer together than this are dropped, except the one that completes.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 const ACTIVITY_CAPACITY: usize = 200;
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -794,10 +796,21 @@ impl<R: Runtime> AgentBridge<R> {
     /// to the MCP client when the client asked for progress.
     fn progress_reporter(&self, id: u64, forward: Option<ProgressFn>) -> ProgressFn {
         let bridge = self.clone();
+        let last_sent: Mutex<Option<Instant>> = Mutex::new(None);
         Arc::new(move |progress: Progress| {
             let Some(progress) = clean_progress(progress) else {
                 return;
             };
+            let complete = progress
+                .total
+                .is_some_and(|total| progress.progress >= total);
+            {
+                let mut last = last_sent.lock().unwrap();
+                if !complete && last.is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL) {
+                    return;
+                }
+                *last = Some(Instant::now());
+            }
             if let Some(forward) = &forward {
                 forward(progress.clone());
             }

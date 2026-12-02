@@ -46,7 +46,7 @@ pub use confirm::ConfirmRequest;
 pub use error::{Error, Result};
 pub use output::{json, text, Page, PageArgs, ToolOutput};
 pub use running::{Phase, Progress, RunningCall};
-pub use tool::{Access, NoArgs, Tool, ToolContext, ToolError, ToolResult};
+pub use tool::{Access, NoArgs, ProgressReporter, Tool, ToolContext, ToolError, ToolResult};
 
 /// Port used when the app does not call [`Builder::default_port`]. Every app
 /// should pick its own fixed port so client configurations stay valid.

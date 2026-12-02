@@ -679,9 +679,14 @@ fn progress_reaches_the_app_and_the_client_that_asked_for_it() {
         Tool::read("sync_logs", "Sync logs.", move |ctx, _args: NoArgs| {
             let seen = seen.clone();
             async move {
-                for step in 0..2 {
-                    ctx.progress(step as f64, Some(2.0), Some(&format!("File {step}")));
-                }
+                // Back to back: the middle report falls inside the throttle
+                // interval and is dropped, the completing one always goes out.
+                ctx.progress(0.0, Some(2.0), Some("File 0"));
+                ctx.progress(1.0, Some(2.0), Some("File 1"));
+                let reporter = ctx.progress_reporter();
+                std::thread::spawn(move || reporter.report(2.0, Some(2.0), Some("Done")))
+                    .join()
+                    .unwrap();
                 seen.lock()
                     .unwrap()
                     .extend(ctx.app().agent_bridge().running_calls());
@@ -717,7 +722,7 @@ fn progress_reaches_the_app_and_the_client_that_asked_for_it() {
             progress,
             vec![
                 json!({"progressToken": "p-1", "progress": 0.0, "total": 2.0, "message": "File 0"}),
-                json!({"progressToken": "p-1", "progress": 1.0, "total": 2.0, "message": "File 1"}),
+                json!({"progressToken": "p-1", "progress": 2.0, "total": 2.0, "message": "Done"}),
             ],
             "{body}"
         );
@@ -729,7 +734,7 @@ fn progress_reaches_the_app_and_the_client_that_asked_for_it() {
     assert_eq!(seen[0].client.as_deref(), Some("test-client"));
     assert_eq!(
         seen[0].progress.as_ref().unwrap().message.as_deref(),
-        Some("File 1")
+        Some("Done")
     );
     assert!(test.app.agent_bridge().running_calls().is_empty());
 }

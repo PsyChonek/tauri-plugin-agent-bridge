@@ -67,12 +67,35 @@ impl<E: std::error::Error> From<E> for ToolError {
 /// Receives the progress a tool reports while it runs.
 pub(crate) type ProgressFn = Arc<dyn Fn(Progress) + Send + Sync>;
 
+/// Reports progress of one call from anywhere: clone it into a blocking task,
+/// a worker thread or a callback that must be `'static`. Get it with
+/// [`ToolContext::progress_reporter`]. Reports after the call ended are ignored.
+#[derive(Clone)]
+pub struct ProgressReporter(ProgressFn);
+
+impl ProgressReporter {
+    /// Same as [`ToolContext::progress`].
+    pub fn report(&self, progress: f64, total: Option<f64>, message: Option<&str>) {
+        (self.0)(Progress {
+            progress,
+            total,
+            message: message.map(str::to_string),
+        });
+    }
+}
+
+impl fmt::Debug for ProgressReporter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProgressReporter")
+    }
+}
+
 /// Passed to every Rust tool handler.
 pub struct ToolContext<R: Runtime> {
     app: AppHandle<R>,
     tool: String,
     max_response_bytes: usize,
-    progress: ProgressFn,
+    progress: ProgressReporter,
 }
 
 impl<R: Runtime> ToolContext<R> {
@@ -86,13 +109,15 @@ impl<R: Runtime> ToolContext<R> {
             app,
             tool,
             max_response_bytes,
-            progress,
+            progress: ProgressReporter(progress),
         }
     }
 
     /// Tell the user, and the agent if its client asked for it, how far a long
     /// call got. `progress` should grow with every report; pass `total` when
     /// it is known. The app shows the latest report in its activity indicator.
+    /// Reports closer than 100 ms to the previous one are dropped, except the
+    /// one that reaches `total`.
     ///
     /// ```ignore
     /// for (index, file) in files.iter().enumerate() {
@@ -101,11 +126,13 @@ impl<R: Runtime> ToolContext<R> {
     /// }
     /// ```
     pub fn progress(&self, progress: f64, total: Option<f64>, message: Option<&str>) {
-        (self.progress)(Progress {
-            progress,
-            total,
-            message: message.map(str::to_string),
-        });
+        self.progress.report(progress, total, message);
+    }
+
+    /// A cloneable, `'static` handle for reporting progress from other tasks
+    /// or threads, for example a scan running in `spawn_blocking`.
+    pub fn progress_reporter(&self) -> ProgressReporter {
+        self.progress.clone()
     }
 
     /// The app handle, for example to reach managed state with `ctx.app().state::<T>()`.
