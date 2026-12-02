@@ -1,8 +1,15 @@
 /** Event emitted with an {@link ActivityEntry} after every tool call. */
 export declare const ACTIVITY_EVENT = "agent-bridge://activity";
+/**
+ * Event emitted with the full list of {@link RunningCall}s whenever a call
+ * starts, reports progress, changes phase or ends.
+ */
+export declare const RUNNING_EVENT = "agent-bridge://running";
 export type Access = 'read' | 'write';
 export type ToolSource = 'rust' | 'webview';
 export type Outcome = 'ok' | 'error' | 'denied';
+/** `confirming`: a write tool waits for the user to allow it. */
+export type Phase = 'confirming' | 'running';
 export type JsonSchema = Record<string, unknown>;
 export type Unregister = () => Promise<void>;
 export type Unlisten = () => void;
@@ -26,6 +33,38 @@ export interface Status {
     /** Ready-to-paste `claude mcp add` command. `null` until the bridge was enabled once. */
     claudeCommand: string | null;
     tools: ToolInfo[];
+}
+/** Progress a tool reported, the same shape as an MCP progress notification. */
+export interface Progress {
+    /** Work done so far. */
+    progress: number;
+    /** Total amount of work, when it is known. */
+    total: number | null;
+    message: string | null;
+}
+/** A tool call that has not finished yet. */
+export interface RunningCall {
+    /** The same id as the {@link ActivityEntry} written when the call ends. */
+    id: number;
+    tool: string;
+    access: Access;
+    /** Compact JSON of the arguments, cut to 200 characters. */
+    args: string;
+    /** Name of the MCP client that made the call, for example "claude-code". */
+    client: string | null;
+    phase: Phase;
+    /** Unix time in milliseconds when the call arrived. */
+    startedMs: number;
+    progress: Progress | null;
+}
+/** Passed to a TypeScript tool handler next to its arguments. */
+export interface ToolCallContext {
+    /**
+     * Show how far a long call got, in the app's activity indicator and to the
+     * agent if its client asked for progress. `progress` should grow with every
+     * report; pass `total` when it is known.
+     */
+    progress(progress: number, total?: number, message?: string): void;
 }
 export interface ActivityEntry {
     id: number;
@@ -59,8 +98,9 @@ export interface ToolDefinition<Args = any> {
     /**
      * Runs the tool. Return a string to send it as is, anything else is sent as
      * compact JSON. Throw an `Error` to send its message back as a tool error.
+     * Use `context.progress` to report progress of long calls.
      */
-    handler: (args: Args) => unknown;
+    handler: (args: Args, context: ToolCallContext) => unknown;
     /** Text for the confirmation dialog of a write tool, built from the arguments. */
     confirmSummary?: (args: Args) => string | Promise<string>;
     /** How long the call may take. Defaults to the plugin setting (30 seconds). */
@@ -87,6 +127,24 @@ export declare function setAutoApprove(tool: string, allowed: boolean): Promise<
 export declare function getActivity(): Promise<ActivityEntry[]>;
 /** Called after every tool call. */
 export declare function onActivity(callback: (entry: ActivityEntry) => void): Promise<Unlisten>;
+/** Calls that have not finished yet, oldest first. */
+export declare function getRunningCalls(): Promise<RunningCall[]>;
+/** Called with the full list of running calls whenever it changes. */
+export declare function onRunningCalls(callback: (calls: RunningCall[]) => void): Promise<Unlisten>;
+/** What an activity indicator needs: the calls in flight and the latest finished ones. */
+export interface AgentActivity {
+    running: RunningCall[];
+    /** Finished calls, newest first. */
+    recent: ActivityEntry[];
+}
+/**
+ * Keep an activity indicator up to date. Calls `callback` with the current
+ * state right away and after every change. Resolves to a function that stops
+ * watching.
+ */
+export declare function watchActivity(callback: (activity: AgentActivity) => void, options?: {
+    recentLimit?: number;
+}): Promise<Unlisten>;
 /**
  * Show write tool confirmations in this webview instead of the native dialog.
  *

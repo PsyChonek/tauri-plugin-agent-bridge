@@ -16,6 +16,11 @@ const COMMAND = 'plugin:agent-bridge|';
 /** Event emitted with an {@link ActivityEntry} after every tool call. */
 export const ACTIVITY_EVENT = 'agent-bridge://activity';
 /**
+ * Event emitted with the full list of {@link RunningCall}s whenever a call
+ * starts, reports progress, changes phase or ends.
+ */
+export const RUNNING_EVENT = 'agent-bridge://running';
+/**
  * Expose a TypeScript function as a tool. Calls are routed to this webview;
  * the tool disappears when the webview reloads or its window closes.
  *
@@ -42,13 +47,19 @@ export async function registerTool(tool) {
     };
 }
 async function answerCall(tool, message) {
-    const run = message.kind === 'summary' ? tool.confirmSummary : tool.handler;
     let completion;
     try {
-        if (run === undefined) {
-            throw new Error(`The tool '${tool.name}' cannot handle '${message.kind}' requests.`);
+        const args = message.args;
+        let result;
+        if (message.kind === 'summary') {
+            if (tool.confirmSummary === undefined) {
+                throw new Error(`The tool '${tool.name}' cannot build a confirmation summary.`);
+            }
+            result = await tool.confirmSummary(args);
         }
-        const result = await run(message.args);
+        else {
+            result = await tool.handler(args, callContext(message.callId));
+        }
         completion = { callId: message.callId, ok: true, result: result === undefined ? 'OK' : result };
     }
     catch (error) {
@@ -68,6 +79,17 @@ async function answerCall(tool, message) {
             }).catch(() => undefined);
         }
     }
+}
+function callContext(callId) {
+    return {
+        progress(progress, total, message) {
+            // Reports after the call ended are rejected; they have nothing to update.
+            invoke(`${COMMAND}report_progress`, {
+                callId,
+                progress: { progress, total: total ?? null, message: message ?? null },
+            }).catch(() => undefined);
+        },
+    };
 }
 function errorMessage(error) {
     if (error instanceof Error)
@@ -108,6 +130,51 @@ export function getActivity() {
 /** Called after every tool call. */
 export async function onActivity(callback) {
     return listen(ACTIVITY_EVENT, (event) => callback(event.payload));
+}
+/** Calls that have not finished yet, oldest first. */
+export function getRunningCalls() {
+    return invoke(`${COMMAND}get_running`);
+}
+/** Called with the full list of running calls whenever it changes. */
+export async function onRunningCalls(callback) {
+    return listen(RUNNING_EVENT, (event) => callback(event.payload));
+}
+/**
+ * Keep an activity indicator up to date. Calls `callback` with the current
+ * state right away and after every change. Resolves to a function that stops
+ * watching.
+ */
+export async function watchActivity(callback, options = {}) {
+    const limit = Math.max(1, options.recentLimit ?? 20);
+    let running = [];
+    let recent = [];
+    let runningEventSeen = false;
+    const publish = () => callback({ running, recent });
+    const addRecent = (entries) => {
+        const byId = new Map(recent.map((entry) => [entry.id, entry]));
+        for (const entry of entries)
+            byId.set(entry.id, entry);
+        recent = [...byId.values()].sort((a, b) => b.id - a.id).slice(0, limit);
+    };
+    // Listen first, then load the current state, so nothing falls in between.
+    const stopRunning = await onRunningCalls((calls) => {
+        runningEventSeen = true;
+        running = calls;
+        publish();
+    });
+    const stopActivity = await onActivity((entry) => {
+        addRecent([entry]);
+        publish();
+    });
+    const [current, history] = await Promise.all([getRunningCalls(), getActivity()]);
+    if (!runningEventSeen)
+        running = current;
+    addRecent(history);
+    publish();
+    return () => {
+        stopRunning();
+        stopActivity();
+    };
 }
 /**
  * Show write tool confirmations in this webview instead of the native dialog.

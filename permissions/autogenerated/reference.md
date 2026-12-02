@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity) and to provide tools and a confirmation UI.
+Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity, running calls) and to provide tools with progress and a confirmation UI.
 
 #### This default permission set includes the following:
 
@@ -10,6 +10,8 @@ Allows the webview to configure the agent bridge (status, enable, port, token, a
 - `allow-regenerate-token`
 - `allow-set-auto-approve`
 - `allow-get-activity`
+- `allow-get-running`
+- `allow-report-progress`
 - `allow-register-tool`
 - `allow-unregister-tool`
 - `allow-complete-call`
@@ -74,6 +76,32 @@ Enables the get_activity command without any pre-configured scope.
 <td>
 
 Denies the get_activity command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-bridge:allow-get-running`
+
+</td>
+<td>
+
+Enables the get_running command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-bridge:deny-get-running`
+
+</td>
+<td>
+
+Denies the get_running command without any pre-configured scope.
 
 </td>
 </tr>
@@ -178,6 +206,32 @@ Enables the register_tool command without any pre-configured scope.
 <td>
 
 Denies the register_tool command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-bridge:allow-report-progress`
+
+</td>
+<td>
+
+Enables the report_progress command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`agent-bridge:deny-report-progress`
+
+</td>
+<td>
+
+Denies the report_progress command without any pre-configured scope.
 
 </td>
 </tr>

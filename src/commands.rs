@@ -5,6 +5,7 @@ use crate::{
     activity::ActivityEntry,
     bridge::{Owner, Status, WebviewMessage, WebviewToolDef},
     confirm::ConfirmRequest,
+    running::{Progress, RunningCall},
     AgentBridgeExt, Result,
 };
 
@@ -47,6 +48,22 @@ pub(crate) fn set_auto_approve<R: Runtime>(
 #[tauri::command]
 pub(crate) fn get_activity<R: Runtime>(app: AppHandle<R>) -> Vec<ActivityEntry> {
     app.agent_bridge().activity()
+}
+
+#[tauri::command]
+pub(crate) fn get_running<R: Runtime>(app: AppHandle<R>) -> Vec<RunningCall> {
+    app.agent_bridge().running_calls()
+}
+
+#[tauri::command]
+pub(crate) fn report_progress<R: Runtime>(
+    webview: Webview<R>,
+    call_id: String,
+    progress: Progress,
+) -> Result<()> {
+    webview
+        .agent_bridge()
+        .report_progress(webview.label(), &call_id, progress)
 }
 
 #[tauri::command]

@@ -25,7 +25,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityEntry {
-    /// Increases by one per call while the app runs.
+    /// Increases with every call while the app runs. A [`RunningCall`](crate::RunningCall)
+    /// for the same call has the same id.
     pub id: u64,
     pub tool: String,
     /// `None` when the agent called a tool that does not exist.
@@ -42,10 +43,11 @@ pub struct ActivityEntry {
 /// Fixed-size ring buffer of recent calls.
 pub(crate) struct ActivityLog {
     capacity: usize,
-    state: Mutex<(u64, VecDeque<ActivityEntry>)>,
+    entries: Mutex<VecDeque<ActivityEntry>>,
 }
 
 pub(crate) struct NewEntry {
+    pub id: u64,
     pub tool: String,
     pub access: Option<Access>,
     pub args: String,
@@ -58,15 +60,13 @@ impl ActivityLog {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
-            state: Mutex::new((0, VecDeque::new())),
+            entries: Mutex::new(VecDeque::new()),
         }
     }
 
     pub fn push(&self, entry: NewEntry) -> ActivityEntry {
-        let mut state = self.state.lock().unwrap();
-        state.0 += 1;
         let entry = ActivityEntry {
-            id: state.0,
+            id: entry.id,
             tool: entry.tool,
             access: entry.access,
             args: entry.args,
@@ -75,16 +75,17 @@ impl ActivityLog {
             error: entry.error,
             timestamp_ms: now_ms(),
         };
-        if state.1.len() == self.capacity {
-            state.1.pop_front();
+        let mut entries = self.entries.lock().unwrap();
+        if entries.len() == self.capacity {
+            entries.pop_front();
         }
-        state.1.push_back(entry.clone());
+        entries.push_back(entry.clone());
         entry
     }
 
     /// Oldest first.
     pub fn entries(&self) -> Vec<ActivityEntry> {
-        self.state.lock().unwrap().1.iter().cloned().collect()
+        self.entries.lock().unwrap().iter().cloned().collect()
     }
 }
 
@@ -98,7 +99,7 @@ pub(crate) fn args_preview(args: &Value) -> String {
     preview
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
@@ -110,8 +111,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn entry(tool: &str) -> NewEntry {
+    fn entry(id: u64, tool: &str) -> NewEntry {
         NewEntry {
+            id,
             tool: tool.into(),
             access: Some(Access::Read),
             args: "{}".into(),
@@ -124,9 +126,9 @@ mod tests {
     #[test]
     fn ring_buffer_keeps_the_newest_entries() {
         let log = ActivityLog::new(2);
-        log.push(entry("a"));
-        log.push(entry("b"));
-        let last = log.push(entry("c"));
+        log.push(entry(1, "a"));
+        log.push(entry(2, "b"));
+        let last = log.push(entry(3, "c"));
         assert_eq!(last.id, 3);
         let tools: Vec<_> = log.entries().into_iter().map(|e| e.tool).collect();
         assert_eq!(tools, vec!["b", "c"]);

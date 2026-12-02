@@ -18,17 +18,26 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    activity::{args_preview, ActivityEntry, ActivityLog, NewEntry, Outcome},
+    activity::{args_preview, now_ms, ActivityEntry, ActivityLog, NewEntry, Outcome},
     confirm::{self, ConfirmRequest, Confirmer},
     output::apply_byte_cap,
+    running::{Phase, Progress, RunningCall, RunningCalls},
     server,
     settings::{generate_token, Settings},
-    tool::{normalize_schema, validate_name, Access, Handler, SummaryFn, Tool, ToolContext},
+    tool::{
+        normalize_schema, validate_name, Access, Handler, ProgressFn, SummaryFn, Tool, ToolContext,
+    },
     Error, Result,
 };
 
 /// Event emitted with an [`ActivityEntry`] after every tool call.
 pub const ACTIVITY_EVENT: &str = "agent-bridge://activity";
+
+/// Event emitted with the full list of [`RunningCall`]s whenever a call starts,
+/// reports progress, changes phase or ends.
+pub const RUNNING_EVENT: &str = "agent-bridge://running";
+
+const PROGRESS_MESSAGE_CHARS: usize = 200;
 
 const ACTIVITY_CAPACITY: usize = 200;
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -167,6 +176,30 @@ pub(crate) struct RegisteredTool<R: Runtime> {
 struct PendingCall {
     owner: Owner,
     sender: oneshot::Sender<std::result::Result<Value, String>>,
+    /// Set for tool calls, `None` for confirmation summaries.
+    progress: Option<ProgressFn>,
+}
+
+/// Where a call came from: the MCP client's name and, when the client asked
+/// for progress notifications, where to send them.
+#[derive(Default)]
+pub(crate) struct CallOrigin {
+    pub client: Option<String>,
+    pub forward_progress: Option<ProgressFn>,
+}
+
+/// Removes a call from the running list when it ends, also when the request
+/// future is dropped early.
+struct RunningGuard<R: Runtime> {
+    bridge: AgentBridge<R>,
+    id: u64,
+}
+
+impl<R: Runtime> Drop for RunningGuard<R> {
+    fn drop(&mut self) {
+        let calls = self.bridge.inner.running.finish(self.id);
+        self.bridge.emit_running(&calls);
+    }
 }
 
 #[derive(Clone)]
@@ -214,6 +247,8 @@ struct Inner<R: Runtime> {
     server: Mutex<ServerState>,
     lifecycle: tokio::sync::Mutex<()>,
     activity: ActivityLog,
+    running: RunningCalls,
+    call_ids: AtomicU64,
     calls: Mutex<HashMap<String, PendingCall>>,
     confirm_ui: Mutex<Option<ConfirmUi>>,
     confirms: Mutex<HashMap<String, PendingConfirm>>,
@@ -266,6 +301,8 @@ impl<R: Runtime> AgentBridge<R> {
                 server: Mutex::new(ServerState::default()),
                 lifecycle: tokio::sync::Mutex::new(()),
                 activity: ActivityLog::new(ACTIVITY_CAPACITY),
+                running: RunningCalls::default(),
+                call_ids: AtomicU64::new(1),
                 calls: Mutex::new(HashMap::new()),
                 confirm_ui: Mutex::new(None),
                 confirms: Mutex::new(HashMap::new()),
@@ -505,6 +542,11 @@ impl<R: Runtime> AgentBridge<R> {
         self.inner.activity.entries()
     }
 
+    /// Calls that have not finished yet, oldest first.
+    pub fn running_calls(&self) -> Vec<RunningCall> {
+        self.inner.running.snapshot()
+    }
+
     pub(crate) fn settings(&self) -> Settings {
         self.inner.settings.lock().unwrap().clone()
     }
@@ -610,12 +652,49 @@ impl<R: Runtime> AgentBridge<R> {
     // ---- Calling tools --------------------------------------------------
 
     /// Run a tool the same way an agent would: confirmation for write tools,
-    /// byte cap, activity log. Useful to test tools without an MCP client.
+    /// byte cap, activity log and running list. Useful to test tools without
+    /// an MCP client.
     pub async fn call_tool(&self, name: &str, arguments: Value) -> CallResult {
+        self.call_tool_from(name, arguments, CallOrigin::default())
+            .await
+    }
+
+    pub(crate) async fn call_tool_from(
+        &self,
+        name: &str,
+        arguments: Value,
+        origin: CallOrigin,
+    ) -> CallResult {
         let started = Instant::now();
+        let id = self.inner.call_ids.fetch_add(1, Ordering::Relaxed);
         let tool = self.inner.tools.read().unwrap().get(name).cloned();
+        let args = args_preview(&arguments);
         let (outcome, result) = match &tool {
-            Some(tool) => self.run(tool, arguments.clone()).await,
+            Some(tool) => {
+                let confirm = tool.access == Access::Write
+                    && !self.settings().auto_approve.contains(&tool.name);
+                let calls = self.inner.running.start(RunningCall {
+                    id,
+                    tool: tool.name.clone(),
+                    access: tool.access,
+                    args: args.clone(),
+                    client: origin.client,
+                    phase: if confirm {
+                        Phase::Confirming
+                    } else {
+                        Phase::Running
+                    },
+                    started_ms: now_ms(),
+                    progress: None,
+                });
+                self.emit_running(&calls);
+                let _running = RunningGuard {
+                    bridge: self.clone(),
+                    id,
+                };
+                let progress = self.progress_reporter(id, origin.forward_progress);
+                self.run(id, tool, arguments, confirm, progress).await
+            }
             None => (
                 Outcome::Error,
                 Err(format!(
@@ -624,9 +703,10 @@ impl<R: Runtime> AgentBridge<R> {
             ),
         };
         let entry = self.inner.activity.push(NewEntry {
+            id,
             tool: name.to_string(),
             access: tool.as_ref().map(|tool| tool.access),
-            args: args_preview(&arguments),
+            args,
             duration: started.elapsed(),
             outcome,
             error: result.as_ref().err().cloned(),
@@ -648,16 +728,26 @@ impl<R: Runtime> AgentBridge<R> {
 
     async fn run(
         &self,
+        id: u64,
         tool: &RegisteredTool<R>,
         arguments: Value,
+        confirm: bool,
+        progress: ProgressFn,
     ) -> (Outcome, std::result::Result<String, String>) {
         let arguments = match arguments {
             Value::Null => Value::Object(Map::new()),
             other => other,
         };
-        if tool.access == Access::Write && !self.settings().auto_approve.contains(&tool.name) {
+        if confirm {
             if let Err(message) = self.confirm(tool, &arguments).await {
                 return (Outcome::Denied, Err(message));
+            }
+            if let Some(calls) = self
+                .inner
+                .running
+                .update(id, |call| call.phase = Phase::Running)
+            {
+                self.emit_running(&calls);
             }
         }
         let result = match &tool.source {
@@ -666,6 +756,7 @@ impl<R: Runtime> AgentBridge<R> {
                     self.inner.app.clone(),
                     tool.name.clone(),
                     self.inner.config.max_response_bytes,
+                    progress,
                 );
                 match std::panic::AssertUnwindSafe(handler(context, arguments))
                     .catch_unwind()
@@ -686,6 +777,7 @@ impl<R: Runtime> AgentBridge<R> {
                     MessageKind::Call,
                     arguments,
                     webview.timeout,
+                    Some(progress),
                 )
                 .await
                 .map(value_to_text),
@@ -696,6 +788,31 @@ impl<R: Runtime> AgentBridge<R> {
             Outcome::Error
         };
         (outcome, result)
+    }
+
+    /// Stores each report on the running call, tells the app, and forwards it
+    /// to the MCP client when the client asked for progress.
+    fn progress_reporter(&self, id: u64, forward: Option<ProgressFn>) -> ProgressFn {
+        let bridge = self.clone();
+        Arc::new(move |progress: Progress| {
+            let Some(progress) = clean_progress(progress) else {
+                return;
+            };
+            if let Some(forward) = &forward {
+                forward(progress.clone());
+            }
+            if let Some(calls) = bridge
+                .inner
+                .running
+                .update(id, |call| call.progress = Some(progress))
+            {
+                bridge.emit_running(&calls);
+            }
+        })
+    }
+
+    fn emit_running(&self, calls: &[RunningCall]) {
+        let _ = self.inner.app.emit(RUNNING_EVENT, calls);
     }
 
     async fn confirm(
@@ -765,6 +882,7 @@ impl<R: Runtime> AgentBridge<R> {
                     MessageKind::Summary,
                     arguments.clone(),
                     SUMMARY_TIMEOUT,
+                    None,
                 )
                 .await
                 .map(value_to_text)
@@ -782,6 +900,7 @@ impl<R: Runtime> AgentBridge<R> {
         kind: MessageKind,
         args: Value,
         wait: Duration,
+        progress: Option<ProgressFn>,
     ) -> std::result::Result<Value, String> {
         let call_id = self.next_id();
         let (sender, receiver) = oneshot::channel();
@@ -790,6 +909,7 @@ impl<R: Runtime> AgentBridge<R> {
             PendingCall {
                 owner: tool.owner.clone(),
                 sender,
+                progress,
             },
         );
         let message = WebviewMessage {
@@ -836,6 +956,29 @@ impl<R: Runtime> AgentBridge<R> {
                 "unknown or expired call id {call_id:?}"
             ))),
         }
+    }
+
+    pub(crate) fn report_progress(
+        &self,
+        webview: &str,
+        call_id: &str,
+        progress: Progress,
+    ) -> Result<()> {
+        let reporter = {
+            let calls = self.inner.calls.lock().unwrap();
+            match calls.get(call_id) {
+                Some(call) if call.owner.webview == webview => call.progress.clone(),
+                _ => {
+                    return Err(Error::invalid(format!(
+                        "unknown or expired call id {call_id:?}"
+                    )))
+                }
+            }
+        };
+        if let Some(reporter) = reporter {
+            reporter(progress);
+        }
+        Ok(())
     }
 
     pub(crate) fn set_confirm_ui(&self, owner: Owner, channel: Channel<ConfirmRequest>) {
@@ -895,6 +1038,30 @@ fn value_to_text(value: Value) -> String {
         Value::String(text) => text,
         other => other.to_string(),
     }
+}
+
+/// Drops reports that cannot be shown (not finite) and shortens long messages.
+fn clean_progress(progress: Progress) -> Option<Progress> {
+    if !progress.progress.is_finite() {
+        return None;
+    }
+    let message = progress
+        .message
+        .map(|message| {
+            let mut short: String = message.chars().take(PROGRESS_MESSAGE_CHARS).collect();
+            if short.len() < message.len() {
+                short.push_str("...");
+            }
+            short
+        })
+        .filter(|message| !message.is_empty());
+    Some(Progress {
+        progress: progress.progress,
+        total: progress
+            .total
+            .filter(|total| total.is_finite() && *total > 0.0),
+        message,
+    })
 }
 
 fn default_summary(arguments: &Value) -> String {

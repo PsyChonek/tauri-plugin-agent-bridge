@@ -15,10 +15,10 @@ use axum::{
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
-        ToolAnnotations,
+        ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ProgressToken,
+        ServerCapabilities, ServerConfig, Tool as McpTool, ToolAnnotations,
     },
-    service::{NotificationContext, RequestContext},
+    service::{NotificationContext, Peer, RequestContext},
     transport::streamable_http_server::{
         session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
     },
@@ -27,11 +27,17 @@ use rmcp::{
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tauri::Runtime;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::{bridge::AgentBridge, tool::Access};
+use crate::{
+    bridge::{AgentBridge, CallOrigin},
+    running::Progress,
+    tool::{Access, ProgressFn},
+};
 
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
+const PROGRESS_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Binds synchronously so a busy port is reported right away.
 pub(crate) fn bind(port: u16) -> std::io::Result<TcpListener> {
@@ -169,6 +175,35 @@ fn is_loopback_host(host: &str) -> bool {
     name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1"
 }
 
+/// Sends a tool's progress reports to the client as MCP progress notifications,
+/// in order, from one task. The task ends once the call dropped the reporter and
+/// every report went out; await it before sending the result, or the response
+/// stream closes first and the last reports are lost.
+fn forward_progress(
+    peer: Peer<RoleServer>,
+    token: ProgressToken,
+) -> (ProgressFn, tauri::async_runtime::JoinHandle<()>) {
+    let (sender, mut receiver) = mpsc::unbounded_channel::<Progress>();
+    let task = tauri::async_runtime::spawn(async move {
+        while let Some(progress) = receiver.recv().await {
+            let mut param = ProgressNotificationParam::new(token.clone(), progress.progress);
+            if let Some(total) = progress.total {
+                param = param.with_total(total);
+            }
+            if let Some(message) = progress.message {
+                param = param.with_message(message);
+            }
+            if peer.notify_progress(param).await.is_err() {
+                break;
+            }
+        }
+    });
+    let report: ProgressFn = Arc::new(move |progress| {
+        let _ = sender.send(progress);
+    });
+    (report, task)
+}
+
 /// One instance per MCP session; all of them share the bridge.
 struct McpHandler<R: Runtime> {
     bridge: AgentBridge<R>,
@@ -232,10 +267,30 @@ impl<R: Runtime> ServerHandler for McpHandler<R> {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let arguments = request.arguments.map(Value::Object).unwrap_or(Value::Null);
-        let result = self.bridge.call_tool(&request.name, arguments).await;
+        let (forward, forwarding) = match context.meta.get_progress_token() {
+            Some(token) => {
+                let (report, task) = forward_progress(context.peer.clone(), token);
+                (Some(report), Some(task))
+            }
+            None => (None, None),
+        };
+        let origin = CallOrigin {
+            client: context
+                .client_info()
+                .map(|info| info.title.unwrap_or(info.name)),
+            forward_progress: forward,
+        };
+        let result = self
+            .bridge
+            .call_tool_from(&request.name, arguments, origin)
+            .await;
+        if let Some(task) = forwarding {
+            // Bounded, in case a tool kept a reporter alive past its call.
+            let _ = tokio::time::timeout(PROGRESS_DRAIN_TIMEOUT, task).await;
+        }
         let content = vec![ContentBlock::text(result.text)];
         let result = if result.is_error {
             CallToolResult::error(content)

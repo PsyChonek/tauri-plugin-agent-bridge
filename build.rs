@@ -5,6 +5,8 @@ const COMMANDS: &[&str] = &[
     "regenerate_token",
     "set_auto_approve",
     "get_activity",
+    "get_running",
+    "report_progress",
     "register_tool",
     "unregister_tool",
     "complete_call",

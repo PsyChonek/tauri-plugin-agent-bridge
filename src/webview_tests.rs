@@ -402,3 +402,113 @@ fn a_failing_webview_summary_refuses_the_call_without_asking() {
     );
     assert_eq!(*kinds.lock().unwrap(), vec!["summary"]);
 }
+
+#[test]
+fn running_calls_show_phase_and_progress_until_the_call_ends() {
+    let (app, _dir) = start();
+    let bridge = app.agent_bridge().clone();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let channel = {
+        let bridge = bridge.clone();
+        let seen = seen.clone();
+        webview_channel(&bridge.clone(), "main", move |message| {
+            if message["kind"] == "summary" {
+                return Some(Ok(json!("Import 2 files")));
+            }
+            let call_id = message["callId"].as_str().unwrap();
+            assert!(
+                bridge
+                    .report_progress(
+                        "other",
+                        call_id,
+                        crate::Progress {
+                            progress: 1.0,
+                            total: None,
+                            message: None,
+                        },
+                    )
+                    .is_err(),
+                "only the owning webview may report progress"
+            );
+            bridge
+                .report_progress(
+                    "main",
+                    call_id,
+                    crate::Progress {
+                        progress: 1.0,
+                        total: Some(2.0),
+                        message: Some("Reading a.log".into()),
+                    },
+                )
+                .unwrap();
+            // Not finite: ignored, the last good report stays.
+            bridge
+                .report_progress(
+                    "main",
+                    call_id,
+                    crate::Progress {
+                        progress: f64::NAN,
+                        total: None,
+                        message: None,
+                    },
+                )
+                .unwrap();
+            seen.lock().unwrap().extend(bridge.running_calls());
+            Some(Ok(json!("imported")))
+        })
+    };
+    let mut import = definition("import_files", Access::Write);
+    import.has_confirm_summary = true;
+    bridge
+        .register_webview_tool(owner("main"), import, channel)
+        .unwrap();
+
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let confirm = {
+        let bridge = bridge.clone();
+        let phases = phases.clone();
+        Channel::new(move |body| {
+            let request: Value = decode(body);
+            phases
+                .lock()
+                .unwrap()
+                .extend(bridge.running_calls().into_iter().map(|call| call.phase));
+            bridge
+                .respond_confirm("main", request["id"].as_str().unwrap(), true)
+                .unwrap();
+            Ok(())
+        })
+    };
+    bridge.set_confirm_ui(owner("main"), confirm);
+
+    let result = run(bridge.call_tool("import_files", json!({"id": "x"})));
+    assert!(!result.is_error, "{}", result.text);
+    assert_eq!(*phases.lock().unwrap(), vec![crate::Phase::Confirming]);
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let call = &seen[0];
+    assert_eq!(call.tool, "import_files");
+    assert_eq!(call.phase, crate::Phase::Running);
+    assert_eq!(call.client, None);
+    assert_eq!(
+        call.progress,
+        Some(crate::Progress {
+            progress: 1.0,
+            total: Some(2.0),
+            message: Some("Reading a.log".into()),
+        })
+    );
+    assert!(bridge.running_calls().is_empty());
+    assert_eq!(bridge.activity().last().unwrap().id, call.id);
+}
+
+#[test]
+fn unknown_tools_never_show_as_running() {
+    let (app, _dir) = start();
+    let bridge = app.agent_bridge().clone();
+    let result = run(bridge.call_tool("missing", json!({})));
+    assert!(result.is_error);
+    assert!(bridge.running_calls().is_empty());
+    assert_eq!(bridge.activity().len(), 1);
+}

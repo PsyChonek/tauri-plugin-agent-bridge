@@ -4,6 +4,8 @@
  * - `registerTool` exposes a TypeScript function to AI agents as an MCP tool.
  * - `getStatus`, `setEnabled`, `setPort`, `regenerateToken`, `setAutoApprove`,
  *   `getActivity` and `onActivity` back a settings screen.
+ * - `watchActivity` (or `getRunningCalls` and `onRunningCalls`) backs an
+ *   indicator that shows what an agent is doing right now.
  * - `onConfirmRequest` replaces the native confirmation dialog with your own UI.
  *
  * The public types are self-contained on purpose: the declaration files do not
@@ -18,9 +20,17 @@ const COMMAND = 'plugin:agent-bridge|'
 /** Event emitted with an {@link ActivityEntry} after every tool call. */
 export const ACTIVITY_EVENT = 'agent-bridge://activity'
 
+/**
+ * Event emitted with the full list of {@link RunningCall}s whenever a call
+ * starts, reports progress, changes phase or ends.
+ */
+export const RUNNING_EVENT = 'agent-bridge://running'
+
 export type Access = 'read' | 'write'
 export type ToolSource = 'rust' | 'webview'
 export type Outcome = 'ok' | 'error' | 'denied'
+/** `confirming`: a write tool waits for the user to allow it. */
+export type Phase = 'confirming' | 'running'
 export type JsonSchema = Record<string, unknown>
 export type Unregister = () => Promise<void>
 export type Unlisten = () => void
@@ -46,6 +56,41 @@ export interface Status {
   /** Ready-to-paste `claude mcp add` command. `null` until the bridge was enabled once. */
   claudeCommand: string | null
   tools: ToolInfo[]
+}
+
+/** Progress a tool reported, the same shape as an MCP progress notification. */
+export interface Progress {
+  /** Work done so far. */
+  progress: number
+  /** Total amount of work, when it is known. */
+  total: number | null
+  message: string | null
+}
+
+/** A tool call that has not finished yet. */
+export interface RunningCall {
+  /** The same id as the {@link ActivityEntry} written when the call ends. */
+  id: number
+  tool: string
+  access: Access
+  /** Compact JSON of the arguments, cut to 200 characters. */
+  args: string
+  /** Name of the MCP client that made the call, for example "claude-code". */
+  client: string | null
+  phase: Phase
+  /** Unix time in milliseconds when the call arrived. */
+  startedMs: number
+  progress: Progress | null
+}
+
+/** Passed to a TypeScript tool handler next to its arguments. */
+export interface ToolCallContext {
+  /**
+   * Show how far a long call got, in the app's activity indicator and to the
+   * agent if its client asked for progress. `progress` should grow with every
+   * report; pass `total` when it is known.
+   */
+  progress(progress: number, total?: number, message?: string): void
 }
 
 export interface ActivityEntry {
@@ -82,8 +127,9 @@ export interface ToolDefinition<Args = any> {
   /**
    * Runs the tool. Return a string to send it as is, anything else is sent as
    * compact JSON. Throw an `Error` to send its message back as a tool error.
+   * Use `context.progress` to report progress of long calls.
    */
-  handler: (args: Args) => unknown
+  handler: (args: Args, context: ToolCallContext) => unknown
   /** Text for the confirmation dialog of a write tool, built from the arguments. */
   confirmSummary?: (args: Args) => string | Promise<string>
   /** How long the call may take. Defaults to the plugin setting (30 seconds). */
@@ -129,13 +175,18 @@ export async function registerTool<Args = any>(tool: ToolDefinition<Args>): Prom
 }
 
 async function answerCall<Args>(tool: ToolDefinition<Args>, message: CallMessage): Promise<void> {
-  const run = message.kind === 'summary' ? tool.confirmSummary : tool.handler
   let completion: Completion
   try {
-    if (run === undefined) {
-      throw new Error(`The tool '${tool.name}' cannot handle '${message.kind}' requests.`)
+    const args = message.args as Args
+    let result: unknown
+    if (message.kind === 'summary') {
+      if (tool.confirmSummary === undefined) {
+        throw new Error(`The tool '${tool.name}' cannot build a confirmation summary.`)
+      }
+      result = await tool.confirmSummary(args)
+    } else {
+      result = await tool.handler(args, callContext(message.callId))
     }
-    const result = await run(message.args as Args)
     completion = { callId: message.callId, ok: true, result: result === undefined ? 'OK' : result }
   } catch (error) {
     completion = { callId: message.callId, ok: false, error: errorMessage(error) }
@@ -152,6 +203,18 @@ async function answerCall<Args>(tool: ToolDefinition<Args>, message: CallMessage
         error: `The tool result could not be sent: ${errorMessage(error)}`,
       }).catch(() => undefined)
     }
+  }
+}
+
+function callContext(callId: string): ToolCallContext {
+  return {
+    progress(progress, total, message) {
+      // Reports after the call ended are rejected; they have nothing to update.
+      invoke(`${COMMAND}report_progress`, {
+        callId,
+        progress: { progress, total: total ?? null, message: message ?? null },
+      }).catch(() => undefined)
+    },
   }
 }
 
@@ -198,6 +261,63 @@ export function getActivity(): Promise<ActivityEntry[]> {
 /** Called after every tool call. */
 export async function onActivity(callback: (entry: ActivityEntry) => void): Promise<Unlisten> {
   return listen<ActivityEntry>(ACTIVITY_EVENT, (event) => callback(event.payload))
+}
+
+/** Calls that have not finished yet, oldest first. */
+export function getRunningCalls(): Promise<RunningCall[]> {
+  return invoke<RunningCall[]>(`${COMMAND}get_running`)
+}
+
+/** Called with the full list of running calls whenever it changes. */
+export async function onRunningCalls(callback: (calls: RunningCall[]) => void): Promise<Unlisten> {
+  return listen<RunningCall[]>(RUNNING_EVENT, (event) => callback(event.payload))
+}
+
+/** What an activity indicator needs: the calls in flight and the latest finished ones. */
+export interface AgentActivity {
+  running: RunningCall[]
+  /** Finished calls, newest first. */
+  recent: ActivityEntry[]
+}
+
+/**
+ * Keep an activity indicator up to date. Calls `callback` with the current
+ * state right away and after every change. Resolves to a function that stops
+ * watching.
+ */
+export async function watchActivity(
+  callback: (activity: AgentActivity) => void,
+  options: { recentLimit?: number } = {},
+): Promise<Unlisten> {
+  const limit = Math.max(1, options.recentLimit ?? 20)
+  let running: RunningCall[] = []
+  let recent: ActivityEntry[] = []
+  let runningEventSeen = false
+  const publish = () => callback({ running, recent })
+  const addRecent = (entries: ActivityEntry[]) => {
+    const byId = new Map(recent.map((entry) => [entry.id, entry]))
+    for (const entry of entries) byId.set(entry.id, entry)
+    recent = [...byId.values()].sort((a, b) => b.id - a.id).slice(0, limit)
+  }
+
+  // Listen first, then load the current state, so nothing falls in between.
+  const stopRunning = await onRunningCalls((calls) => {
+    runningEventSeen = true
+    running = calls
+    publish()
+  })
+  const stopActivity = await onActivity((entry) => {
+    addRecent([entry])
+    publish()
+  })
+  const [current, history] = await Promise.all([getRunningCalls(), getActivity()])
+  if (!runningEventSeen) running = current
+  addRecent(history)
+  publish()
+  return () => {
+    stopRunning()
+    stopActivity()
+  }
 }
 
 /**

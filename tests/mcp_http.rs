@@ -670,3 +670,66 @@ fn runtime_registration_notifies_connected_clients() {
         assert!(text.contains("Unknown tool"));
     });
 }
+
+#[test]
+fn progress_reaches_the_app_and_the_client_that_asked_for_it() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tool = {
+        let seen = seen.clone();
+        Tool::read("sync_logs", "Sync logs.", move |ctx, _args: NoArgs| {
+            let seen = seen.clone();
+            async move {
+                for step in 0..2 {
+                    ctx.progress(step as f64, Some(2.0), Some(&format!("File {step}")));
+                }
+                seen.lock()
+                    .unwrap()
+                    .extend(ctx.app().agent_bridge().running_calls());
+                text("synced")
+            }
+        })
+    };
+    let test = start(true, |builder| builder.tool(tool));
+    run(async {
+        let (session, _) = test.initialize().await;
+        let response = test
+            .post(&json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {"name": "sync_logs", "arguments": {}, "_meta": {"progressToken": "p-1"}}
+            }))
+            .bearer_auth(TOKEN)
+            .header("mcp-session-id", &session)
+            .header("mcp-protocol-version", PROTOCOL)
+            .send()
+            .await
+            .unwrap();
+        let body = response.text().await.unwrap();
+        let progress: Vec<Value> = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+            .filter(|message| message["method"] == "notifications/progress")
+            .map(|message| message["params"].clone())
+            .collect();
+        assert_eq!(
+            progress,
+            vec![
+                json!({"progressToken": "p-1", "progress": 0.0, "total": 2.0, "message": "File 0"}),
+                json!({"progressToken": "p-1", "progress": 1.0, "total": 2.0, "message": "File 1"}),
+            ],
+            "{body}"
+        );
+    });
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].tool, "sync_logs");
+    assert_eq!(seen[0].client.as_deref(), Some("test-client"));
+    assert_eq!(
+        seen[0].progress.as_ref().unwrap().message.as_deref(),
+        Some("File 1")
+    );
+    assert!(test.app.agent_bridge().running_calls().is_empty());
+}

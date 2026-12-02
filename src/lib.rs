@@ -31,6 +31,7 @@ mod commands;
 mod confirm;
 mod error;
 mod output;
+mod running;
 mod server;
 mod settings;
 mod tool;
@@ -38,10 +39,13 @@ mod tool;
 mod webview_tests;
 
 pub use activity::{ActivityEntry, Outcome};
-pub use bridge::{AgentBridge, CallResult, Status, ToolInfo, ToolSource, ACTIVITY_EVENT};
+pub use bridge::{
+    AgentBridge, CallResult, Status, ToolInfo, ToolSource, ACTIVITY_EVENT, RUNNING_EVENT,
+};
 pub use confirm::ConfirmRequest;
 pub use error::{Error, Result};
 pub use output::{json, text, Page, PageArgs, ToolOutput};
+pub use running::{Phase, Progress, RunningCall};
 pub use tool::{Access, NoArgs, Tool, ToolContext, ToolError, ToolResult};
 
 /// Port used when the app does not call [`Builder::default_port`]. Every app
@@ -180,6 +184,8 @@ impl<R: Runtime> Builder<R> {
                 commands::regenerate_token,
                 commands::set_auto_approve,
                 commands::get_activity,
+                commands::get_running,
+                commands::report_progress,
                 commands::register_tool,
                 commands::unregister_tool,
                 commands::complete_call,

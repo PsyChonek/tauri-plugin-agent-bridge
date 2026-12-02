@@ -20,7 +20,8 @@ user.
   (`read` or `write`).
 - Write tools ask the user before they run (native dialog, or your own UI).
 - Responses are kept small: compact JSON, paging helpers and a global byte cap.
-- An activity log shows what the agent did.
+- An activity log shows what the agent did, and a live list of running calls
+  with their progress lets the app show what the agent is doing right now.
 
 ## Contents
 
@@ -28,7 +29,9 @@ user.
 - [Install](#install)
 - [Rust tools](#rust-tools)
 - [TypeScript tools](#typescript-tools)
+- [Progress](#progress)
 - [Settings screen](#settings-screen)
+- [Activity indicator](#activity-indicator)
 - [Connecting an agent](#connecting-an-agent)
 - [Designing token-efficient tools](#designing-token-efficient-tools)
 - [Write tools and confirmation](#write-tools-and-confirmation)
@@ -127,8 +130,9 @@ that use the guest API, for example `src-tauri/capabilities/default.json`:
 ```
 
 `agent-bridge:default` allows all plugin commands (status, enable, port, token,
-auto-approve, activity, registering TypeScript tools and the confirm UI).
-`onActivity` uses the core event API, which `core:default` already allows.
+auto-approve, activity, running calls, registering TypeScript tools, progress
+and the confirm UI). `onActivity` and `onRunningCalls` use the core event API,
+which `core:default` already allows.
 
 ### 4. Guest package (TypeScript)
 
@@ -338,6 +342,40 @@ How it behaves:
   example after hot reload) replaces the old registration.
 - The arguments are validated only by your handler. The schema is for the model.
 
+## Progress
+
+A tool that takes more than a moment should say how far it got. The latest
+report shows in the app's [activity indicator](#activity-indicator), and when
+the MCP client sent a `progressToken` with the call, it also goes to the agent
+as `notifications/progress`.
+
+```rust
+Tool::read("sync_logs", "Download new log files.", |ctx, _args: NoArgs| async move {
+    let files = list_remote_files().await?;
+    for (index, file) in files.iter().enumerate() {
+        ctx.progress(index as f64, Some(files.len() as f64), Some(&format!("Downloading {file}")));
+        download(file).await?;
+    }
+    text(format!("Downloaded {} files.", files.len()))
+})
+```
+
+```ts
+handler: async (args, context) => {
+  for (const [index, job] of jobs.entries()) {
+    context.progress(index, jobs.length, `Triggering ${job.id}`)
+    await api.trigger(job.id)
+  }
+}
+```
+
+- `progress` should grow with every report. `total` is optional; without it the
+  indicator shows the message and an indeterminate bar.
+- Reports that are not finite numbers are ignored, messages are cut to 200
+  characters.
+- Report at meaningful steps (a file, a page, a batch), not in a tight loop:
+  every report is an event to the webview and possibly a message to the client.
+
 ## Settings screen
 
 The plugin has no UI components, since every app styles its own. A settings
@@ -377,7 +415,34 @@ and the recent activity.
 
 The same operations exist in Rust on `app.agent_bridge()`: `status()`,
 `set_enabled(bool).await`, `set_port(u16).await`, `regenerate_token()`,
-`set_auto_approve(&str, bool)`, `activity()`.
+`set_auto_approve(&str, bool)`, `activity()`, `running_calls()`.
+
+## Activity indicator
+
+An agent works in the background, so the app should show when it is using the
+app: which tool runs, for how long, how far it got, and whether a write tool is
+waiting for the user. `watchActivity` keeps that state for you:
+
+```ts
+import { watchActivity, type AgentActivity } from 'tauri-plugin-agent-bridge-api'
+
+const stop = await watchActivity(({ running, recent }: AgentActivity) => {
+  // running: calls in flight, oldest first
+  //   { id, tool, access, args, client, phase: 'confirming' | 'running', startedMs,
+  //     progress: { progress, total, message } | null }
+  // recent: finished calls, newest first (the ActivityEntry shape)
+})
+```
+
+It calls back right away with the current state and again after every change.
+The lower-level pieces are `getRunningCalls()`, `onRunningCalls(callback)` (the
+full list on every change, event `agent-bridge://running`) and the activity
+functions above. A running call and its activity entry share the same `id`.
+
+A good indicator is small and always visible while something runs (a pill in
+the header or status bar), shows the tool, the client, the elapsed time and the
+progress, stands out when a write tool waits for confirmation, and briefly shows
+the outcome after the call ends.
 
 ## Connecting an agent
 
@@ -543,7 +608,8 @@ Tool::new(name, description, Access, handler) -> Tool<R>
     .confirm_summary_with(Fn(&AppHandle<R>, A) -> Result<String, ToolError>) -> Tool<R>
 // A: serde::de::DeserializeOwned + schemars::JsonSchema (or serde_json::Value)
 
-ToolContext<R>: app() -> &AppHandle<R>, tool_name() -> &str, max_response_bytes() -> usize
+ToolContext<R>: app() -> &AppHandle<R>, tool_name() -> &str, max_response_bytes() -> usize,
+    progress(f64, Option<f64>, Option<&str>)
 type ToolResult = Result<ToolOutput, ToolError>;
 ToolError::new(impl Into<String>), ToolError::invalid_arguments(impl Display), From<E: std::error::Error>
 enum Access { Read, Write }
@@ -568,9 +634,11 @@ AgentBridge<R>:
     regenerate_token() -> Result<Status>
     set_auto_approve(&str, bool) -> Result<Status>
     activity() -> Vec<ActivityEntry>
+    running_calls() -> Vec<RunningCall>
     async call_tool(&str, serde_json::Value) -> CallResult { text, is_error }
 
 const ACTIVITY_EVENT: &str = "agent-bridge://activity";
+const RUNNING_EVENT: &str = "agent-bridge://running"; // payload: Vec<RunningCall>
 ```
 
 ### TypeScript (`tauri-plugin-agent-bridge-api`)
@@ -578,7 +646,8 @@ const ACTIVITY_EVENT: &str = "agent-bridge://activity";
 ```ts
 registerTool<Args>(tool: ToolDefinition<Args>): Promise<() => Promise<void>>
 //   ToolDefinition: { name, description, inputSchema?, access?: 'read' | 'write',
-//                     handler(args), confirmSummary?(args), timeoutMs? }
+//                     handler(args, context), confirmSummary?(args), timeoutMs? }
+//   context.progress(progress: number, total?: number, message?: string)
 getStatus(): Promise<Status>
 setEnabled(enabled: boolean): Promise<Status>
 setPort(port: number): Promise<Status>
@@ -586,17 +655,22 @@ regenerateToken(): Promise<Status>
 setAutoApprove(tool: string, allowed: boolean): Promise<Status>
 getActivity(): Promise<ActivityEntry[]>
 onActivity(callback: (entry: ActivityEntry) => void): Promise<() => void>
+getRunningCalls(): Promise<RunningCall[]>
+onRunningCalls(callback: (calls: RunningCall[]) => void): Promise<() => void>
+watchActivity(callback: (activity: { running, recent }) => void, options?: { recentLimit? }): Promise<() => void>
 onConfirmRequest(handler: (request: ConfirmRequest) => boolean | undefined | Promise<boolean | undefined>): Promise<() => Promise<void>>
 respondToConfirm(id: string, approved: boolean): Promise<void>
 paginate<T>(all: readonly T[], args?: { cursor?, limit? }, options?: { defaultLimit?, maxLimit? }): Page<T>
 pageArgsProperties: JsonSchema properties for cursor and limit
 ACTIVITY_EVENT = 'agent-bridge://activity'
+RUNNING_EVENT = 'agent-bridge://running'
 ```
 
 ### Plugin commands
 
 All are covered by `agent-bridge:default`: `get_status`, `set_enabled`,
-`set_port`, `regenerate_token`, `set_auto_approve`, `get_activity`,
+`set_port`, `regenerate_token`, `set_auto_approve`, `get_activity`, `get_running`,
+`report_progress`,
 `register_tool`, `unregister_tool`, `complete_call`, `register_confirm_ui`,
 `unregister_confirm_ui`, `respond_confirm`. Individual `allow-*` and `deny-*`
 permissions are listed in `permissions/autogenerated/reference.md`.

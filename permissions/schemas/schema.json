@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the get_activity command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_running command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-running",
+          "markdownDescription": "Enables the get_running command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_running command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-running",
+          "markdownDescription": "Denies the get_running command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-status",
@@ -365,6 +377,18 @@
           "type": "string",
           "const": "deny-register-tool",
           "markdownDescription": "Denies the register_tool command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_progress command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-progress",
+          "markdownDescription": "Enables the report_progress command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_progress command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-progress",
+          "markdownDescription": "Denies the report_progress command without any pre-configured scope."
         },
         {
           "description": "Enables the respond_confirm command without any pre-configured scope.",
@@ -439,10 +463,10 @@
           "markdownDescription": "Denies the unregister_tool command without any pre-configured scope."
         },
         {
-          "description": "Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity) and to provide tools and a confirmation UI.\n#### This default permission set includes:\n\n- `allow-get-status`\n- `allow-set-enabled`\n- `allow-set-port`\n- `allow-regenerate-token`\n- `allow-set-auto-approve`\n- `allow-get-activity`\n- `allow-register-tool`\n- `allow-unregister-tool`\n- `allow-complete-call`\n- `allow-register-confirm-ui`\n- `allow-unregister-confirm-ui`\n- `allow-respond-confirm`",
+          "description": "Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity, running calls) and to provide tools with progress and a confirmation UI.\n#### This default permission set includes:\n\n- `allow-get-status`\n- `allow-set-enabled`\n- `allow-set-port`\n- `allow-regenerate-token`\n- `allow-set-auto-approve`\n- `allow-get-activity`\n- `allow-get-running`\n- `allow-report-progress`\n- `allow-register-tool`\n- `allow-unregister-tool`\n- `allow-complete-call`\n- `allow-register-confirm-ui`\n- `allow-unregister-confirm-ui`\n- `allow-respond-confirm`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity) and to provide tools and a confirmation UI.\n#### This default permission set includes:\n\n- `allow-get-status`\n- `allow-set-enabled`\n- `allow-set-port`\n- `allow-regenerate-token`\n- `allow-set-auto-approve`\n- `allow-get-activity`\n- `allow-register-tool`\n- `allow-unregister-tool`\n- `allow-complete-call`\n- `allow-register-confirm-ui`\n- `allow-unregister-confirm-ui`\n- `allow-respond-confirm`"
+          "markdownDescription": "Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity, running calls) and to provide tools with progress and a confirmation UI.\n#### This default permission set includes:\n\n- `allow-get-status`\n- `allow-set-enabled`\n- `allow-set-port`\n- `allow-regenerate-token`\n- `allow-set-auto-approve`\n- `allow-get-activity`\n- `allow-get-running`\n- `allow-report-progress`\n- `allow-register-tool`\n- `allow-unregister-tool`\n- `allow-complete-call`\n- `allow-register-confirm-ui`\n- `allow-unregister-confirm-ui`\n- `allow-respond-confirm`"
         }
       ]
     }

@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity) and to provide tools and a confirmation UI."
+description = "Allows the webview to configure the agent bridge (status, enable, port, token, auto-approve, activity, running calls) and to provide tools with progress and a confirmation UI."
 permissions = [
   "allow-get-status",
   "allow-set-enabled",
@@ -9,6 +9,8 @@ permissions = [
   "allow-regenerate-token",
   "allow-set-auto-approve",
   "allow-get-activity",
+  "allow-get-running",
+  "allow-report-progress",
   "allow-register-tool",
   "allow-unregister-tool",
   "allow-complete-call",

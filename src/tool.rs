@@ -6,7 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Runtime};
 
-use crate::output::ToolOutput;
+use crate::{output::ToolOutput, running::Progress};
 
 /// Whether a tool only reads data or changes something.
 ///
@@ -64,20 +64,48 @@ impl<E: std::error::Error> From<E> for ToolError {
     }
 }
 
+/// Receives the progress a tool reports while it runs.
+pub(crate) type ProgressFn = Arc<dyn Fn(Progress) + Send + Sync>;
+
 /// Passed to every Rust tool handler.
 pub struct ToolContext<R: Runtime> {
     app: AppHandle<R>,
     tool: String,
     max_response_bytes: usize,
+    progress: ProgressFn,
 }
 
 impl<R: Runtime> ToolContext<R> {
-    pub(crate) fn new(app: AppHandle<R>, tool: String, max_response_bytes: usize) -> Self {
+    pub(crate) fn new(
+        app: AppHandle<R>,
+        tool: String,
+        max_response_bytes: usize,
+        progress: ProgressFn,
+    ) -> Self {
         Self {
             app,
             tool,
             max_response_bytes,
+            progress,
         }
+    }
+
+    /// Tell the user, and the agent if its client asked for it, how far a long
+    /// call got. `progress` should grow with every report; pass `total` when
+    /// it is known. The app shows the latest report in its activity indicator.
+    ///
+    /// ```ignore
+    /// for (index, file) in files.iter().enumerate() {
+    ///     ctx.progress(index as f64, Some(files.len() as f64), Some(&format!("Fetching {file}")));
+    ///     fetch(file).await?;
+    /// }
+    /// ```
+    pub fn progress(&self, progress: f64, total: Option<f64>, message: Option<&str>) {
+        (self.progress)(Progress {
+            progress,
+            total,
+            message: message.map(str::to_string),
+        });
     }
 
     /// The app handle, for example to reach managed state with `ctx.app().state::<T>()`.
